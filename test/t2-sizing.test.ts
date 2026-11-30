@@ -99,7 +99,29 @@ describe("T2 fee-inclusive sizing and selling depth", () => {
   });
 
   it.todo("a sale never increases frozen D or the per-buy allocation (needs exits, step 6)");
-  it.todo("fee reconciliation never increases frozen D or the per-buy allocation (needs fills, step 5)");
+  it("fills and fee reconciliation never increase frozen D or the 500 per-buy allocation", async () => {
+    const h = new Harness();
+    // Filled at 79 with a 3-cent fee instead of the reserved 80 + 6: debit 477, 9 released.
+    h.exchange.script("order-1", [
+      { type: "FILL", qty: 6, priceCents: 79, feeCents: 3 },
+      { type: "TERMINAL", filledQty: 6 },
+    ]);
+    await h.enter("MKT-A", T0);
+    expect(await h.deliver()).toEqual([["FILL_APPLIED"], ["ORDER_TERMINAL", "RESERVATION_RELEASED"]]);
+    expect(h.state.trace.find((t) => t.reason === "RESERVATION_RELEASED")?.detail).toMatchObject({ releasedCents: 9 });
+    expect(h.state.day).toMatchObject({
+      openingCashDCents: 50_000,
+      cashCents: 50_000 - 477,
+      grossBuySpendCents: 477,
+      filledBuysToday: 1,
+    });
+
+    // The next entry is still sized from the frozen D: 1% of 50,000 = 500 -> 6 contracts.
+    const next = await h.enter("MKT-B", T0 + 1_000);
+    expect(next.commands).toMatchObject([{ qty: 6 }]);
+    expect(next.trace[1]).toMatchObject({ detail: { binding: "maxBuyDebit", maxQty_maxBuyDebit: 6, reservedCents: 486 } });
+    expect(h.state.day.openingCashDCents).toBe(50_000);
+  });
 });
 
 describe("sizing: each limit can bind", () => {

@@ -208,6 +208,7 @@ export interface Order {
   createdAtMs: Ms;
   terminalAtMs: Ms | null; // when it became TERMINAL (exit retry timer starts here)
   entryBook: BookSnapshot | null; // buys: fresh pre-submission book (becomes the position's stop reference)
+  reportedFilledQty: number | null; // filledQty from the TERMINAL outcome; fills may still be in transit
 }
 
 /** Latched exit state; once triggered it stays triggered through rebounds and restarts. */
@@ -221,6 +222,7 @@ export interface ExitState {
 export interface Position {
   ticker: Ticker;
   gameId: GameId;
+  entryOrderId: OrderId; // buy order that opened this position
   qty: number; // verified bot-owned contracts (from applied fills only)
   costCents: Cents; // remaining entry cost (price * qty) of held contracts
   feesCents: Cents; // remaining entry fees of held contracts
@@ -249,6 +251,13 @@ export type ReasonCode =
   | "FUTURE_TIMESTAMP"
   | "STALE"
   | "UNHANDLED_EVENT" // event type not implemented yet
+  | "FILL_INVALID" // bad qty/price/fee
+  | "FILL_UNKNOWN_ORDER" // no such order
+  | "FILL_WRONG_SIDE" // fill side differs from the order side
+  | "OVERFILL" // fill would exceed the order quantity
+  | "OUTCOME_UNKNOWN_ORDER"
+  | "OUTCOME_INVALID" // e.g. TERMINAL without filledQty, or filledQty > order qty
+  | "OUTCOME_IGNORED" // e.g. UNKNOWN/ACCEPTED after the order is already TERMINAL
   // signal
   | "ARMED"
   | "ARM_RENEWED"
@@ -277,6 +286,7 @@ export type ReasonCode =
   | "ORDER_TERMINAL"
   | "ORDER_UNKNOWN"
   | "RESERVATION_RELEASED"
+  | "AWAITING_FILLS" // TERMINAL reported more fills than recorded; that part stays reserved
   // exits
   | "EXIT_LATCHED"
   | "EXIT_NO_BIDS"

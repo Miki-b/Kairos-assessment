@@ -6,6 +6,7 @@ import { PROFILE, limitsFor, type Profile } from "./config.js";
 import { bestYesAsk, isFresh, qualifyingYesDepth } from "./book.js";
 import { applyTrade, newSignal, startCooldown } from "./signal.js";
 import { RecordingAdapter, type ExchangeAdapter } from "./exchange/adapter.js";
+import { onFill, onOrderOutcome, type OrderCtx } from "./orders.js";
 import { SerialQueue } from "./serial-queue.js";
 import { pendingEntrySlots, planEntrySize, type SizingPlan } from "./sizing.js";
 import type {
@@ -78,8 +79,16 @@ export class Engine {
 
   /** Returns true if the event passes intake checks; records it as seen if so. */
   private accept(event: EngineEvent): boolean {
-    const id = event.kind === "FILL" ? event.fillId : event.id;
-    if (event.kind !== "FILL" && this.state.seenEventIds[id]) {
+    if (event.kind === "FILL") {
+      // Fills are deduplicated by fillId; onFill marks a fill as seen only once it is applied.
+      if (this.state.seenFillIds[event.fillId]) {
+        this.note("IGNORE", "DUPLICATE_FILL", { eventId: event.fillId, detail: { orderId: event.orderId } });
+        return false;
+      }
+      return true;
+    }
+    const id = event.id;
+    if (this.state.seenEventIds[id]) {
       this.note("IGNORE", "DUPLICATE_EVENT", { eventId: id });
       return false;
     }
@@ -89,7 +98,7 @@ export class Engine {
       if (!this.marketDataOk(event)) return false;
       this.state.lastSeq[streamKey(event)] = event.seq;
     }
-    if (event.kind !== "FILL") this.state.seenEventIds[id] = true;
+    this.state.seenEventIds[id] = true;
     return true;
   }
 
@@ -141,13 +150,18 @@ export class Engine {
         });
         return;
       case "FILL":
+        return onFill(this.orderCtx(), event);
       case "ORDER_OUTCOME":
+        return onOrderOutcome(this.orderCtx(), event);
       case "OPERATOR":
-        // Implemented in later steps (fills/outcomes: step 5, operator modes: step 7).
-        this.note("IGNORE", "UNHANDLED_EVENT", {
-          eventId: event.kind === "FILL" ? event.fillId : event.id,
-          detail: { kind: event.kind },
-        });
+        if (event.action === "RESUME") {
+          // Explicit operator resume after recovery. It never clears a risk halt.
+          this.state.needsResume = false;
+          this.note("STATE", "RESUMED", { eventId: event.id });
+          return;
+        }
+        // PAUSE and STOP are implemented in step 7.
+        this.note("IGNORE", "UNHANDLED_EVENT", { eventId: event.id, detail: { kind: event.kind, action: event.action } });
         return;
     }
   }
@@ -260,6 +274,7 @@ export class Engine {
       createdAtMs: this.clock.now(),
       terminalAtMs: null,
       entryBook: structuredClone(ok.book),
+      reportedFilledQty: null,
     };
     const command: Command = { kind: "BUY_IOC", intentId, orderId, ticker, gameId, qty, limitCents: profile.buyCapCents };
     this.out.commands.push(command);
@@ -269,6 +284,10 @@ export class Engine {
       command,
       detail: { ...ok.detail, reservedCents: reserve },
     });
+  }
+
+  private orderCtx(): OrderCtx {
+    return { state: this.state, profile: this.profile, now: this.clock.now(), note: (k, r, e) => this.note(k, r, e) };
   }
 
   // --- trace --------------------------------------------------------------------------------

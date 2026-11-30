@@ -3,6 +3,7 @@
 
 import { TestClock } from "../src/clock.js";
 import { Engine, type EngineOptions, type HandleResult } from "../src/engine.js";
+import { MockExchange } from "../src/exchange/mock-exchange.js";
 import { createInitialState, type InitialStateOptions } from "../src/state.js";
 import type { BookEvent, BookSnapshot, EngineEvent, EngineState, PriceLevel, TradeEvent } from "../src/types.js";
 
@@ -24,16 +25,39 @@ interface MarketOpts {
 
 export class Harness {
   readonly clock = new TestClock(T0);
-  readonly engine: Engine;
+  engine: Engine;
+  /** Scripted exchange used as the adapter unless engineOpts.adapter is given. */
+  exchange: MockExchange;
   private seqs: Record<string, number> = {};
   private n = 0;
 
   constructor(opts: Partial<InitialStateOptions> = {}, engineOpts: EngineOptions = {}) {
+    this.exchange = new MockExchange(this.clock);
     this.engine = new Engine(
       this.clock,
       createInitialState({ dayUtc: "2026-11-30", mode: "LIVE", ...opts }),
-      engineOpts,
+      { adapter: this.exchange, ...engineOpts },
     );
+  }
+
+  /** Simulate a process restart: a new engine and a new exchange connection on the given state. */
+  restart(state: EngineState): void {
+    this.exchange = new MockExchange(this.clock);
+    this.engine = new Engine(this.clock, state, { adapter: this.exchange });
+  }
+
+  /** Arm with a 79 trade and a good book at `at`, then submit an 80 crossing at at+1. */
+  async enter(ticker = TICKER, at = this.clock.now(), gameId = GAME): Promise<HandleResult> {
+    this.trade(79, { ticker, gameId, at });
+    this.book(undefined, undefined, { ticker, at });
+    this.clock.set(at + 1);
+    return this.engine.submit(this.makeTrade(80, { ticker, gameId, at: at + 1 }));
+  }
+
+  /** Deliver every queued exchange response through submit(); returns the reasons per event. */
+  async deliver(): Promise<string[][]> {
+    const results = await this.exchange.deliverAll(this.engine);
+    return results.map(reasons);
   }
 
   get state(): EngineState {
@@ -90,6 +114,7 @@ export class Harness {
     this.state.positions[ticker] = {
       ticker,
       gameId,
+      entryOrderId: `seed-${ticker}`,
       qty,
       costCents,
       feesCents,
@@ -126,6 +151,7 @@ export class Harness {
       createdAtMs: T0,
       terminalAtMs: null,
       entryBook: SEED_BOOK,
+      reportedFilledQty: null,
     };
   }
 

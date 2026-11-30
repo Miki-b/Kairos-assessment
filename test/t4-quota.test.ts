@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ExchangeAdapter } from "../src/exchange/adapter.js";
-import { exposureCents } from "../src/sizing.js";
+import { exposureCents, pendingEntrySlots } from "../src/sizing.js";
 import type { Command } from "../src/types.js";
 import { GAME, Harness, T0, reasons } from "./helpers.js";
 
@@ -91,9 +91,53 @@ describe("T4 quota and concurrent admission", () => {
     expect(reasons(cross(100, 0))).toEqual(["CROSSING", "QUOTA_FULL"]);
   });
 
-  it.todo("a partial first fill converts the reserved slot to the 100th count (needs fills, step 5)");
-  it.todo("later fills on the same order add no count (needs fills, step 5)");
-  it.todo("a confirmed whole-order zero fill releases the unused slot (needs outcomes, step 5)");
+  it("a partial first fill turns the reserved slot into the 100th count; later fills add no count", async () => {
+    const h = new Harness();
+    h.state.day.filledBuysToday = 99;
+    await h.enter("MKT-A", T0); // order-1: 6 reserved at 486, holding the last slot
+    expect(pendingEntrySlots(h.state)).toBe(1);
+
+    h.exchange.respond("order-1", "BUY", [{ type: "FILL", qty: 2, priceCents: 80 }]);
+    await h.deliver();
+    // pending -> counted: 99 + 1 pending becomes 100 + 0 pending (the quota sum is unchanged).
+    expect(h.state.day.filledBuysToday).toBe(100);
+    expect(pendingEntrySlots(h.state)).toBe(0);
+    expect(h.state.reservations["order-1"]).toMatchObject({ remainingCents: 486 - 162, holdsEntrySlot: false });
+
+    h.exchange.respond("order-1", "BUY", [{ type: "FILL", qty: 1, priceCents: 79 }]);
+    await h.deliver();
+    expect(h.state.day.filledBuysToday).toBe(100);
+    expect(h.state.reservations["order-1"]?.remainingCents).toBe(486 - 162 - 80);
+    expect(h.state.positions["MKT-A"]).toMatchObject({ qty: 3, costCents: 239, feesCents: 3 });
+
+    const next = await h.enter("MKT-B", T0 + 1_000);
+    expect(next.commands).toEqual([]);
+    expect(next.trace[1]).toMatchObject({ reason: "QUOTA_FULL", detail: { filledBuysToday: 100, pendingEntrySlots: 0 } });
+  });
+
+  it("a confirmed whole-order zero fill releases the unused slot and reservation", async () => {
+    const h = new Harness();
+    h.state.day.filledBuysToday = 99;
+    await h.enter("MKT-A", T0);
+    const blocked = await h.enter("MKT-B", T0 + 1_000);
+    expect(blocked.trace[1]).toMatchObject({ reason: "QUOTA_FULL", detail: { pendingEntrySlots: 1 } });
+
+    h.clock.set(T0 + 2_000);
+    h.exchange.respond("order-1", "BUY", [{ type: "TERMINAL", filledQty: 0 }]);
+    expect(await h.deliver()).toEqual([["ORDER_TERMINAL", "RESERVATION_RELEASED"]]);
+    expect(h.state.reservations).toEqual({});
+    expect(pendingEntrySlots(h.state)).toBe(0);
+    expect(h.state.day).toMatchObject({ filledBuysToday: 99, cashCents: 50_000, grossBuySpendCents: 0 });
+    const release = h.state.trace.find((t) => t.reason === "RESERVATION_RELEASED");
+    expect(release?.detail).toMatchObject({ releasedCents: 486, slotReleased: true });
+    // Confirmed unsuccessful attempt: 60 s cooldown on that contract.
+    expect(h.state.signals["MKT-A"]).toMatchObject({ consumed: true, cooldownUntilMs: T0 + 62_000 });
+
+    // The freed slot can be used by another contract (MKT-B is cooling down after its skip).
+    const ok = await h.enter("MKT-C", T0 + 3_000);
+    expect(ok.commands).toMatchObject([{ kind: "BUY_IOC", orderId: "order-2", ticker: "MKT-C" }]);
+  });
+
   it.todo("at 100 filled buys a protective exit still works (needs exits, step 6)");
 });
 
