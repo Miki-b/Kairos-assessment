@@ -4,7 +4,8 @@ A local, event-driven strategy engine with a scripted mock exchange, determinist
 runner and a small read-only React/Vite status panel. **Simulation only:** no exchange connection,
 credentials, real or demo trading. "LIVE" is just a simulated mode name.
 
-> Status: work in progress. Only setup, types, config and book helpers exist so far.
+> Status: work in progress. Event intake, the entry signal and sizing are implemented (T1, part of T2).
+> Admission locking/quota, fills/restart, exits and modes are not implemented yet.
 
 ## Commands
 
@@ -45,14 +46,30 @@ out/            replay exports (gitignored)
 - Sequence numbers are checked per stream, where a stream is `TRADE:<ticker>` or `BOOK:<ticker>`.
 - Freshness: an event is fresh if `executedAtMs <= now` and `now - executedAtMs <= 2000`. Age is
   measured from execution time, so an old snapshot that arrives late is still stale.
-- *(more to come)*
+- Intake checks: a duplicate event ID is ignored for every event type. Sequence, future-timestamp
+  and staleness checks apply to **market data only** (trades and books). A late fill or order
+  outcome is still a fact about our own order, so it is never dropped as stale.
+- **Remaining gross daily buy spending = D − grossBuySpend − open buy reservations.** The brief
+  names this limit but page 2 gives no value, so we cap gross buy spending at D per day.
+- Signal: the first accepted trade for a ticker never counts as a crossing (it has no previous
+  price). A crossing exactly at the arm expiry is valid. An expired arm does not start a cooldown,
+  but a skip does. After the cooldown ends, a new ≤79¢ trade is needed: a low that arrived
+  *during* the cooldown does not count.
+- Entry guards run in a fixed order, and the first one that fails is the skip reason. The order
+  is: mode LIVE → not risk-halted → no pending resume → one intent/position per contract →
+  fresh book → an ask exists (`NO_ASK`) → best ask ≤ 80¢ → planned qty ≥ 1 → qualifying
+  YES depth ≥ planned qty.
+- Sizing uses the worst case of 81¢ per contract (80¢ cap + 1¢ fee) for every limit. The limits
+  are: 1% of D, free cash, remaining daily spend, total and per-game exposure, 20 slots, and the
+  YES ask quantity at ≤80¢. The trace reports the limit that set the quantity.
+- New state starts in mode `OFF`; tests and replays set the mode explicitly.
 
 ## T1–T6 checklist
 
 | Group | Status | Notes |
 | --- | --- | --- |
-| T1 Signal lifecycle and consumed skips | Not started | |
-| T2 Fee-inclusive sizing and selling depth | Not started | Book helpers done (`test/book.test.ts`) |
+| T1 Signal lifecycle and consumed skips | Implemented | `test/t1-signal.test.ts`: every T1 case on page 4 |
+| T2 Fee-inclusive sizing and selling depth | Partial | Sizing (qty 6 / 486 reserved), entry book, absent/insufficient depth and deposit are tested. Not yet: "sale" and "fee reconciliation" never raise D (they need fills and exits) |
 | T3 Fixed, latched exits | Not started | |
 | T4 Quota, exposure and concurrent requests | Not started | |
 | T5 Unknown outcomes and restart | Not started | |

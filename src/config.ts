@@ -62,3 +62,6 @@ export function limitsFor(openingCashD: Cents, openingEquityE0: Cents): Limits {
 
 /** Limits for the default profile: 500, 2500, 10000 and 1000 cents. */
 export const DEFAULT_LIMITS: Limits = limitsFor(PROFILE.openingCashDCents, PROFILE.openingEquityE0Cents);
+
+/** Profile shape with plain numbers, so tests can pass a modified copy. */
+export type Profile = { readonly [K in keyof typeof PROFILE]: number };

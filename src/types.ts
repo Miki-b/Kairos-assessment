@@ -115,8 +115,9 @@ export interface BuyIocCommand {
   intentId: IntentId;
   orderId: OrderId; // engine-assigned, stable, so outcomes/fills can be matched after restart
   ticker: Ticker;
+  gameId: GameId;
   qty: number;
-  limitPriceCents: Cents; // always the 80-cent cap
+  limitCents: Cents; // always the 80-cent cap
 }
 
 export interface SellIocCommand {
@@ -125,7 +126,7 @@ export interface SellIocCommand {
   orderId: OrderId;
   ticker: Ticker;
   qty: number; // never more than verified owned quantity
-  limitPriceCents: Cents; // floor = max(1, fresh best YES bid - 2)
+  limitCents: Cents; // floor = max(1, fresh best YES bid - 2)
 }
 
 export interface CancelCommand {
@@ -198,7 +199,7 @@ export interface Order {
   ticker: Ticker;
   gameId: GameId;
   qty: number; // requested quantity
-  limitPriceCents: Cents;
+  limitCents: Cents;
   status: OrderStatus;
   filledQty: number; // sum of applied fill quantities
   filledNotionalCents: Cents; // sum of qty * price over applied fills
@@ -206,6 +207,7 @@ export interface Order {
   fillIds: string[]; // fills applied to this order
   createdAtMs: Ms;
   terminalAtMs: Ms | null; // when it became TERMINAL (exit retry timer starts here)
+  entryBook: BookSnapshot | null; // buys: fresh pre-submission book (becomes the position's stop reference)
 }
 
 /** Latched exit state; once triggered it stays triggered through rebounds and restarts. */
@@ -237,41 +239,35 @@ export interface SignalState {
   cooldownUntilMs: Ms | null; // no arming before this time; a new low is required afterwards
 }
 
-export type TraceKind = "COMMAND" | "SKIP" | "BLOCK" | "IGNORE" | "STATE";
+export type TraceKind = "COMMAND" | "SKIP" | "BLOCK" | "IGNORE" | "SIGNAL" | "STATE";
 
 export type ReasonCode =
-  // event hygiene
+  // event intake (event ignored)
   | "DUPLICATE_EVENT"
   | "DUPLICATE_FILL"
   | "OUT_OF_ORDER"
-  | "STALE_EVENT"
   | "FUTURE_TIMESTAMP"
+  | "STALE"
+  | "UNHANDLED_EVENT" // event type not implemented yet
   // signal
   | "ARMED"
   | "ARM_RENEWED"
-  | "ARM_EXPIRED"
-  | "NOT_ARMED"
-  | "ARM_CONSUMED"
   | "IN_COOLDOWN"
+  | "ARM_CONSUMED"
+  | "NOT_ARMED"
+  | "ARM_EXPIRED"
   | "CROSSING"
-  // entry guards
-  | "MODE_BLOCKS_BUY"
+  // entry guards (skip), in the order they are checked
+  | "MODE_NOT_LIVE"
   | "RISK_HALTED"
   | "NEEDS_RESUME"
   | "ACTIVE_INTENT_OR_POSITION"
-  | "UNKNOWN_ORDER_BLOCKS"
-  | "BOOK_MISSING"
-  | "BOOK_STALE"
+  | "NO_FRESH_BOOK"
   | "NO_ASK"
   | "ASK_ABOVE_CAP"
-  | "INSUFFICIENT_DEPTH"
   | "SIZE_ZERO"
+  | "INSUFFICIENT_SELL_DEPTH"
   | "QUOTA_FULL"
-  | "SLOTS_FULL"
-  | "CASH"
-  | "DAILY_SPEND"
-  | "EXPOSURE_TOTAL"
-  | "EXPOSURE_GAME"
   // orders and fills
   | "BUY_SENT"
   | "SELL_SENT"
@@ -287,7 +283,9 @@ export type ReasonCode =
   | "EXIT_RETRY_WAIT"
   | "EXIT_SELL_PENDING"
   | "MODE_BLOCKS_SELL"
-  // modes and risk
+  // ledger, modes and risk
+  | "EXTERNAL_FLOW_APPLIED"
+  | "VALUATION_APPLIED"
   | "MODE_CHANGED"
   | "MODE_UNCHANGED"
   | "LOSS_HALT"
