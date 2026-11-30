@@ -7,7 +7,7 @@ credentials, real or demo trading. "LIVE" is just a simulated mode name.
 > Status: work in progress. Implemented: event intake, entry signal, sizing, atomic admission, the
 > daily quota, exposure caps, fills and order outcomes (including UNKNOWN), write-ahead JSON
 > persistence, fixed latched exits, modes with START/PAUSE/STOP/RESUME, the loss halt and UTC day
-> rollover. Not yet: the replay runner and the panel.
+> rollover, the replay runner with fixtures. Not yet: the panel.
 
 ## Commands
 
@@ -16,7 +16,7 @@ credentials, real or demo trading. "LIVE" is just a simulated mode name.
 | Install | `npm ci` |
 | Type check | `npm run typecheck` |
 | Tests | `npm test` |
-| Replay (exports to `out/`) | `npm run replay` *(placeholder, not implemented yet)* |
+| Replay (exports to `out/`) | `npm run replay -- fixtures/demo-day.json` (or `fixtures/loss-halt.json`; an optional second argument sets the output folder, e.g. `npm run replay -- fixtures/loss-halt.json out/loss-halt`) |
 | Panel | *(not created yet; will live in `panel/`)* |
 | Time report | `npm run time` |
 
@@ -58,9 +58,10 @@ out/            replay exports (gitignored)
   but a skip does. After the cooldown ends, a new ≤79¢ trade is needed: a low that arrived
   *during* the cooldown does not count.
 - Entry guards run in a fixed order, and the first one that fails is the skip reason. The order
-  is: mode LIVE → not risk-halted → no pending resume → one intent/position per contract →
-  fresh book → an ask exists (`NO_ASK`) → best ask ≤ 80¢ → planned qty ≥ 1 → qualifying
-  YES depth ≥ planned qty.
+  is: mode allows entries (`MODE_NOT_LIVE`) → not risk-halted → no pending resume →
+  day baseline verified (`NO_DAY_BASELINE`) → one intent/position per contract → quota
+  (`QUOTA_FULL`) → fresh book → an ask exists (`NO_ASK`) → best ask ≤ 80¢ → planned qty ≥ 1 →
+  qualifying YES depth ≥ planned qty.
 - Sizing uses the worst case of 81¢ per contract (80¢ cap + 1¢ fee) for every limit. The limits
   are: 1% of D, free cash, remaining daily spend, total and per-game exposure, 20 slots, and the
   YES ask quantity at ≤80¢. The trace reports the limit that set the quantity.
@@ -181,6 +182,65 @@ OFF/DEMO/STOPPING keep their mode, so they gain no write permission. Positions a
 of the halt; already-latched exits keep selling where the mode allows it. The halt is saved to disk,
 and RESUME, START, recovery, a deposit or a valuation that bounces back cannot clear it.
 
+## Replay
+
+```
+npm run replay -- fixtures/demo-day.json [out-dir]
+```
+
+The output folder defaults to `out/`. `--out <dir>` also works in bash/cmd, but PowerShell strips
+the `--` that npm needs, so prefer the plain second argument.
+
+The runner (`src/replay.ts`, `src/replay/`) drives the real engine the way production would:
+- every event goes through `engine.submit()`;
+- a write-ahead `beforeSend` saves the state file before each order is sent;
+- the scripted mock exchange's answers are delivered back through `submit()` after each step.
+
+The engine clock is set from each step's `at` (receive time), never the wall clock, so the same
+fixture always gives byte-identical output (tested).
+
+Output files:
+
+| File | Contents |
+| --- | --- |
+| `out/snapshot.json` | What the panel reads: mode, `riskHalted`, `needsResume`, current entry blockers, a day summary (D, E0, limits, cash, reservations, free cash, F, L, loss, buys out of 100, gross spend, exposure), closed days, per-ticker summaries (position, B_entry and the current B for the owned qty, latch/exit state, P&L, signal, open orders), the full state, and the full trace |
+| `out/trace.jsonl` | One audit record per line: `n`, `at`, `decision` (COMMAND/SKIP/BLOCK/IGNORE/SIGNAL/STATE), `reason`, `eventId`, `ticker`, `command`, `values` |
+| `out/state.json` | The durable state file, written ahead of every send and at the end |
+
+**Fixture format** (`fixtures/*.json`). Every step has `at` (an ISO time or epoch ms; the clock is
+set to it) and an optional `note`. Event IDs, sequence numbers and fill IDs are generated when
+omitted, so fixtures can be typed by hand.
+
+```json
+{ "name": "...", "config": { "dayUtc": "2026-11-30", "openingCashDCents": 50000,
+  "openingEquityE0Cents": 50000, "cashCents": 50000, "mode": "OFF" },
+  "steps": [ { "at": "2026-11-30T14:00:01.000Z", "type": "TRADE", ... }, ... ] }
+```
+
+| `type` | Fields |
+| --- | --- |
+| `TRADE` | `ticker`, `gameId`, `priceCents`, optional `executedAt`, `id`, `seq` |
+| `BOOK` | `ticker`, `yesBids`, `noBids` (`[[priceCents, qty], ...]`), optional `executedAt`, `id`, `seq` |
+| `FILL` | `orderId`, `side`, `qty`, `priceCents`, optional `feeCents` (default 1/contract), `fillId`, `executedAt` |
+| `TERMINAL` | `orderId`, `filledQty` |
+| `UNKNOWN`, `ACCEPTED` | `orderId` |
+| `EXTERNAL_FLOW` | `amountCents` |
+| `VALUATION` | `liquidationValueCents` |
+| `START`, `PAUSE`, `RESUME`, `STOP` | optional `actor` |
+| `SCRIPT` | `ticker`, `respond`: how the mock answers the next order on that ticker, e.g. `[{"type":"FILL","qty":4,"priceCents":80},{"type":"TERMINAL","filledQty":4}]` |
+| `RESTART` | Saves the state, discards the engine, loads from the file (`needsResume` set, nothing resent) and traces `RECOVERED` |
+
+Order IDs are deterministic (`order-1`, `order-2`, ... in send order), so later steps can refer
+to them.
+
+Fixtures:
+- **`demo-day.json`** tells one day in order: a low arms, a crossing buys 6 and 4 fill, a
+  valuation, a book drop latches the exit (sell at bid − 2, partial), a rebound inside the 2 s wait,
+  then the retry and flat → cooldown. Next come a skipped signal (`ASK_ABOVE_CAP`), an UNKNOWN buy,
+  Pause (with a cancel), a restart, reconciliation plus a duplicate fill, Resume, and a midnight
+  rollover that blocks entries until the day-2 baseline valuation.
+- **`loss-halt.json`** uses the T6 numbers and ends halted.
+
 ## Day rollover
 
 `src/day.ts`. The day is the UTC date of **event time**, not the wall clock:
@@ -211,6 +271,13 @@ counts as a buy in the new day, converting the carried slot there. A fill that e
 current day began but arrived after the rollover cannot go back into a closed day. It is booked to
 the current day and traced as `FILL_FROM_PREVIOUS_DAY`; this is the conservative choice, because it
 counts against today's limits.
+
+**Baseline guard.** If any position is held at rollover, the new day's E0 is provisional, and new
+entries are blocked with `NO_DAY_BASELINE` (right after `NEEDS_RESUME` in the guard order) until a
+`VALUATION` arrives in the new day. That valuation sets E0 = C − F + L, so the loss is exactly 0 at
+that moment and a deposit made before it is neither counted twice nor reported as a loss. It is
+traced as `DAY_BASELINE_SET`. If nothing is held at rollover, L = 0 is exact and no valuation is
+needed. Exits and reconciliation are never blocked by this guard.
 
 **Risk halt.** The halt does not clear at rollover. Page 3 lists only what cannot clear it (restart,
 price recovery, deposit) and gives no reset rule, so for now it needs an owner decision (see design
@@ -267,9 +334,6 @@ Tracked automatically through Claude Code hooks in `TIME_LOG.jsonl`; run `npm ru
 
 - The liquidation value L comes from fixtures (`VALUATION` events) and is not re-marked between them.
   Production would value positions continuously (see design note B).
-- **Unverified opening baseline.** At rollover, a missing L is treated as 0, so E0 = cash, and new
-  entries are not blocked. Production should refuse new entries until a verified midnight valuation
-  exists (design note B).
 - **The risk halt has no reset path.** It survives rollover, and resetting it needs an owner decision.
 - DEMO has no separate ledger; it only guarantees no production writes.
 - *(more to be filled in)*

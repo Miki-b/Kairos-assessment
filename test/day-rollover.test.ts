@@ -61,6 +61,7 @@ describe("UTC day rollover", () => {
       freeCashCents: 49_514, // D - carried reservation
       dailySpendRemainingCents: 49_514, // D - 0 spent - carried reservation
       riskHalted: false,
+      baselineVerified: false, // 2 contracts held: E0 is provisional until a day-2 valuation
     });
     expect(h.state.day).toMatchObject({
       dayUtc: DAY2,
@@ -133,7 +134,8 @@ describe("UTC day rollover", () => {
     expect(h.state).toMatchObject({ riskHalted: true, mode: "EXIT_ONLY" });
 
     h.book(undefined, undefined, { at: M + 1_000 });
-    expect(rollover(h)?.detail).toMatchObject({ D: 40_000, E0: 47_500, riskHalted: true });
+    // Nothing held at midnight, so L = 0 exactly and E0 = cash.
+    expect(rollover(h)?.detail).toMatchObject({ D: 40_000, E0: 40_000, L: 0, riskHalted: true, baselineVerified: true });
     expect(h.state).toMatchObject({ riskHalted: true, mode: "EXIT_ONLY" });
     expect((await h.enter("MKT-B", M + 2_000)).commands).toEqual([]);
   });
@@ -177,5 +179,44 @@ describe("UTC day rollover", () => {
     await h.engine.submit({ kind: "VALUATION", id: "val-future", liquidationValueCents: 0, atMs: M + 5_000 });
     expect(h.state.day.dayUtc).toBe(DAY1);
     expect(h.state.closedDays).toEqual([]);
+  });
+
+  it("positions held at rollover: new entries wait for a day-2 valuation (NO_DAY_BASELINE), exits do not", async () => {
+    const h = new Harness();
+    await h.openPosition("MKT-A", M - 5_000); // 6 held, cash 49,514
+    h.clock.set(M - 4_000);
+    await h.engine.submit({ kind: "VALUATION", id: "val-d1", liquidationValueCents: 474, atMs: M - 4_000 });
+
+    h.book(undefined, undefined, { at: M + 1_000 }); // rollover
+    expect(h.state.day).toMatchObject({ dayUtc: DAY2, baselineVerified: false, openingCashDCents: 49_514 });
+
+    const blocked = await h.enter("MKT-B", M + 2_000, "GAME-2");
+    expect(blocked.commands).toEqual([]);
+    expect(blocked.trace[1]).toMatchObject({ kind: "SKIP", reason: "NO_DAY_BASELINE", detail: { dayUtc: DAY2 } });
+
+    // Exits are not blocked by the missing baseline.
+    const exit = h.book([[78, 10]], undefined, { ticker: "MKT-A", at: M + 2_500 });
+    expect(exit.commands).toMatchObject([{ kind: "SELL_IOC", ticker: "MKT-A" }]);
+
+    // A deposit before the valuation must not distort the baseline: E0 = C - F + L.
+    h.clock.set(M + 3_000);
+    await h.engine.submit({ kind: "EXTERNAL_FLOW", id: "dep-d2", amountCents: 1_000, atMs: M + 3_000 });
+    const val = await h.engine.submit({ kind: "VALUATION", id: "val-d2", liquidationValueCents: 468, atMs: M + 3_000 });
+    expect(val.trace).toMatchObject([
+      { reason: "VALUATION_APPLIED" },
+      { reason: "DAY_BASELINE_SET", detail: { E0: 49_514 + 1_000 - 1_000 + 468, C: 50_514, F: 1_000, L: 468 } },
+    ]);
+    expect(h.state.day.baselineVerified).toBe(true);
+
+    const ok = await h.enter("MKT-C", M + 70_000, "GAME-3");
+    expect(ok.commands).toMatchObject([{ kind: "BUY_IOC", ticker: "MKT-C" }]);
+  });
+
+  it("flat at rollover: L = 0 is exact and no valuation is needed", async () => {
+    const h = new Harness();
+    h.book(undefined, undefined, { at: M + 1_000 });
+    expect(h.state.day).toMatchObject({ dayUtc: DAY2, baselineVerified: true, liquidationValueCents: 0 });
+    const r = await h.enter("MKT-A", M + 2_000);
+    expect(r.commands).toMatchObject([{ kind: "BUY_IOC" }]);
   });
 });

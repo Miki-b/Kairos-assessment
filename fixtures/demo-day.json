@@ -1,0 +1,47 @@
+{
+  "name": "demo-day",
+  "description": "One readable day: arm, cross, partial buy, valuation, latched exit with a partial sell and a 2 s retry, flat + cooldown, a skipped signal, Pause, a restart with an UNKNOWN order that is reconciled (not resent), Resume, and a midnight rollover that waits for a baseline valuation.",
+  "config": { "dayUtc": "2026-11-30", "openingCashDCents": 50000, "openingEquityE0Cents": 50000, "mode": "OFF" },
+  "steps": [
+    { "at": "2026-11-30T14:00:00.000Z", "type": "START", "note": "operator starts the simulated LIVE mode" },
+
+    { "at": "2026-11-30T14:00:01.000Z", "type": "TRADE", "ticker": "GAME1-HOME", "gameId": "GAME1", "priceCents": 79, "note": "low trade arms GAME1-HOME for 60 s" },
+    { "at": "2026-11-30T14:00:01.500Z", "type": "SCRIPT", "ticker": "GAME1-HOME", "respond": [{ "type": "ACCEPTED" }, { "type": "FILL", "qty": 4, "priceCents": 80 }, { "type": "TERMINAL", "filledQty": 4 }], "note": "the next buy on GAME1-HOME fills 4 of 6" },
+    { "at": "2026-11-30T14:00:01.500Z", "type": "BOOK", "ticker": "GAME1-HOME", "yesBids": [[79, 10]], "noBids": [[20, 10]], "note": "YES ask 80x10, YES bid 79x10" },
+    { "at": "2026-11-30T14:00:02.000Z", "type": "TRADE", "ticker": "GAME1-HOME", "gameId": "GAME1", "priceCents": 80, "note": "crossing 79 -> 80: BUY 6 @ 80 (486 reserved); 4 fill, 162 released" },
+    { "at": "2026-11-30T14:00:03.000Z", "type": "VALUATION", "liquidationValueCents": 316, "note": "conservative L for 4 contracts at 79" },
+
+    { "at": "2026-11-30T14:00:09.000Z", "type": "SCRIPT", "ticker": "GAME1-HOME", "respond": [{ "type": "FILL", "qty": 1, "priceCents": 77 }, { "type": "TERMINAL", "filledQty": 1 }], "note": "the first exit sell only fills 1" },
+    { "at": "2026-11-30T14:00:10.000Z", "type": "BOOK", "ticker": "GAME1-HOME", "yesBids": [[77, 10]], "noBids": [[22, 10]], "note": "B(4) = 308 < B_entry(4) = 316: exit latches, SELL 4 @ 75 (bid - 2)" },
+    { "at": "2026-11-30T14:00:11.000Z", "type": "BOOK", "ticker": "GAME1-HOME", "yesBids": [[79, 10]], "noBids": [[20, 10]], "note": "rebound: still latched, but inside the 2 s retry wait" },
+    { "at": "2026-11-30T14:00:11.900Z", "type": "SCRIPT", "ticker": "GAME1-HOME", "respond": [{ "type": "FILL", "qty": 3, "priceCents": 77 }, { "type": "TERMINAL", "filledQty": 3 }] },
+    { "at": "2026-11-30T14:00:12.000Z", "type": "BOOK", "ticker": "GAME1-HOME", "yesBids": [[79, 10]], "noBids": [[20, 10]], "note": "2 s after TERMINAL: SELL 3 @ 77 from the fresh bid; flat -> 60 s cooldown" },
+
+    { "at": "2026-11-30T14:00:20.000Z", "type": "TRADE", "ticker": "GAME2-HOME", "gameId": "GAME2", "priceCents": 79 },
+    { "at": "2026-11-30T14:00:20.500Z", "type": "BOOK", "ticker": "GAME2-HOME", "yesBids": [[80, 10]], "noBids": [[18, 10]], "note": "YES ask 82" },
+    { "at": "2026-11-30T14:00:21.000Z", "type": "TRADE", "ticker": "GAME2-HOME", "gameId": "GAME2", "priceCents": 80, "note": "crossing, but ask 82 > 80: skipped (ASK_ABOVE_CAP), cooldown" },
+    { "at": "2026-11-30T14:00:30.000Z", "type": "TRADE", "ticker": "GAME1-HOME", "gameId": "GAME1", "priceCents": 78, "note": "GAME1-HOME is cooling down after closing: no arm" },
+
+    { "at": "2026-11-30T14:00:35.000Z", "type": "TRADE", "ticker": "GAME3-HOME", "gameId": "GAME3", "priceCents": 79 },
+    { "at": "2026-11-30T14:00:35.500Z", "type": "SCRIPT", "ticker": "GAME3-HOME", "respond": [{ "type": "UNKNOWN" }], "note": "the exchange cannot tell us what happened" },
+    { "at": "2026-11-30T14:00:35.500Z", "type": "BOOK", "ticker": "GAME3-HOME", "yesBids": [[79, 10]], "noBids": [[20, 10]] },
+    { "at": "2026-11-30T14:00:36.000Z", "type": "TRADE", "ticker": "GAME3-HOME", "gameId": "GAME3", "priceCents": 80, "note": "BUY 6 (order-4) -> UNKNOWN: reservation and slot kept" },
+    { "at": "2026-11-30T14:00:40.000Z", "type": "PAUSE", "note": "LIVE -> EXIT_ONLY; the open buy gets one CANCEL" },
+    { "at": "2026-11-30T14:00:45.000Z", "type": "RESTART", "note": "process restarts from the state file: nothing is resent, needsResume is set" },
+    { "at": "2026-11-30T14:00:50.000Z", "type": "FILL", "orderId": "order-4", "side": "BUY", "qty": 2, "priceCents": 80, "fillId": "g3-fill-1", "note": "reconciliation: 2 had filled" },
+    { "at": "2026-11-30T14:00:50.000Z", "type": "TERMINAL", "orderId": "order-4", "filledQty": 2 },
+    { "at": "2026-11-30T14:00:50.500Z", "type": "FILL", "orderId": "order-4", "side": "BUY", "qty": 2, "priceCents": 80, "fillId": "g3-fill-1", "note": "the same fill reported again: ignored" },
+    { "at": "2026-11-30T14:01:00.000Z", "type": "RESUME", "note": "operator resumes: EXIT_ONLY -> LIVE" },
+
+    { "at": "2026-11-30T23:59:00.000Z", "type": "VALUATION", "liquidationValueCents": 158, "note": "2 contracts of GAME3-HOME held overnight" },
+    { "at": "2026-12-01T00:00:01.000Z", "type": "TRADE", "ticker": "GAME2-HOME", "gameId": "GAME2", "priceCents": 79, "note": "first event of the new UTC day: rollover; positions held, so no baseline yet" },
+    { "at": "2026-12-01T00:00:01.500Z", "type": "BOOK", "ticker": "GAME2-HOME", "yesBids": [[79, 10]], "noBids": [[20, 10]] },
+    { "at": "2026-12-01T00:00:02.000Z", "type": "TRADE", "ticker": "GAME2-HOME", "gameId": "GAME2", "priceCents": 80, "note": "crossing skipped: NO_DAY_BASELINE" },
+    { "at": "2026-12-01T00:00:05.000Z", "type": "VALUATION", "liquidationValueCents": 158, "note": "day-2 baseline: E0 = C - F + L" },
+    { "at": "2026-12-01T00:01:05.000Z", "type": "TRADE", "ticker": "GAME2-HOME", "gameId": "GAME2", "priceCents": 79, "note": "after the cooldown: a new low" },
+    { "at": "2026-12-01T00:01:05.500Z", "type": "SCRIPT", "ticker": "GAME2-HOME", "respond": [{ "type": "ACCEPTED" }, { "type": "FILL", "qty": 6, "priceCents": 80 }, { "type": "TERMINAL", "filledQty": 6 }] },
+    { "at": "2026-12-01T00:01:05.500Z", "type": "BOOK", "ticker": "GAME2-HOME", "yesBids": [[79, 10]], "noBids": [[20, 10]] },
+    { "at": "2026-12-01T00:01:06.000Z", "type": "TRADE", "ticker": "GAME2-HOME", "gameId": "GAME2", "priceCents": 80, "note": "new crossing: day 2's first buy, sized from the new D" },
+    { "at": "2026-12-01T00:01:10.000Z", "type": "VALUATION", "liquidationValueCents": 632, "note": "L re-marked for 2 + 6 held contracts at 79" }
+  ]
+}

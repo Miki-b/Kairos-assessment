@@ -3,7 +3,7 @@
 
 import type { EngineCtx } from "./context.js";
 import { limitsFor } from "./config.js";
-import type { Cents, Command, Mode, OperatorActionEvent, OperatorActionKind, Order } from "./types.js";
+import type { Cents, Command, DayLedger, Mode, OperatorActionEvent, OperatorActionKind, Order } from "./types.js";
 
 export interface ModeRules {
   newEntries: boolean; // may submit new guarded buys
@@ -110,8 +110,7 @@ function cancelOpenOrders(ctx: EngineCtx, match: (o: Order) => boolean): void {
 }
 
 /** Daily loss = max(0, E0 + F - C - L). Missing L counts as 0 (nothing assumed recoverable). */
-export function dailyLoss(ctx: EngineCtx): { loss: Cents; E0: Cents; F: Cents; C: Cents; L: Cents } {
-  const day = ctx.state.day;
+export function dailyLoss(day: DayLedger): { loss: Cents; E0: Cents; F: Cents; C: Cents; L: Cents } {
   const E0 = day.openingEquityE0Cents;
   const F = day.externalFlowsCents;
   const C = day.cashCents;
@@ -127,7 +126,7 @@ export function dailyLoss(ctx: EngineCtx): { loss: Cents; E0: Cents; F: Cents; C
 export function checkLossHalt(ctx: EngineCtx): void {
   const { state } = ctx;
   if (state.riskHalted) return;
-  const terms = dailyLoss(ctx);
+  const terms = dailyLoss(state.day);
   const threshold = limitsFor(state.day.openingCashDCents, state.day.openingEquityE0Cents).lossHaltCents;
   if (terms.loss < threshold) return;
   state.riskHalted = true;

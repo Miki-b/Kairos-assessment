@@ -175,6 +175,7 @@ export interface DayLedger {
   filledBuysToday: number; // buy orders with at least one positive fill today (max 100)
   grossBuySpendCents: Cents; // total buy debits today incl. fees; sales never reduce it
   carriedReservationsCents: Cents; // open buy reservations carried in from the previous day at open
+  baselineVerified: boolean; // E0 is verified; false after a rollover with positions held until a VALUATION
 }
 
 /** Money and a quota slot held for a buy order until it is filled or confirmed finished. */
@@ -311,7 +312,10 @@ export type ReasonCode =
   | "MODE_UNCHANGED"
   | "LOSS_HALT"
   | "RESUMED"
+  | "RECOVERED" // engine rebuilt from saved state; unresolved orders listed
   | "DAY_ROLLOVER"
+  | "DAY_BASELINE_SET" // first valuation of a new day fixed E0
+  | "NO_DAY_BASELINE" // entry guard: new day opened with positions held and no valuation yet
   | "FILL_FROM_PREVIOUS_DAY"; // fill executed before the current day began; booked to the current day
 
 /** One line of the audit trace: what happened and why. */

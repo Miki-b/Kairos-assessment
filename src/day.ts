@@ -48,18 +48,22 @@ export function maybeRollover(ctx: EngineCtx, event: EngineEvent): void {
   state.closedDays.push(structuredClone(old));
 
   const cash = old.cashCents;
-  const L = old.liquidationValueCents;
+  // With nothing held, L = 0 is exact. With positions held, the carried L is only provisional:
+  // E0 is not verified until a VALUATION arrives in the new day, and new entries wait for it.
+  const holding = Object.values(state.positions).some((p) => p.qty > 0);
+  const L = holding ? old.liquidationValueCents : 0;
   const carried = openReservationsCents(state);
   state.day = {
     dayUtc: newDay,
     openingCashDCents: cash, // frozen for the new day
-    openingEquityE0Cents: cash + (L ?? 0), // frozen for the new day (missing L counts as 0)
+    openingEquityE0Cents: cash + (L ?? 0), // provisional while holding, until DAY_BASELINE_SET
     cashCents: cash,
     externalFlowsCents: 0,
     liquidationValueCents: L,
     filledBuysToday: 0,
     grossBuySpendCents: 0,
     carriedReservationsCents: carried,
+    baselineVerified: !holding,
   };
   const limits = limitsFor(state.day.openingCashDCents, state.day.openingEquityE0Cents);
   ctx.note("STATE", "DAY_ROLLOVER", {
@@ -80,6 +84,32 @@ export function maybeRollover(ctx: EngineCtx, event: EngineEvent): void {
       freeCashCents: cash - carried,
       dailySpendRemainingCents: state.day.openingCashDCents - carried,
       riskHalted: state.riskHalted,
+      baselineVerified: state.day.baselineVerified,
+    },
+  });
+}
+
+/**
+ * First valuation of a day opened with positions held: fix E0 so the loss is 0 at this moment.
+ * E0 = C - F + L (cash net of today's external flows, plus L), so a deposit made between midnight
+ * and this valuation is neither counted as equity twice nor reported as a loss.
+ */
+export function setDayBaseline(ctx: EngineCtx): void {
+  const day = ctx.state.day;
+  if (day.baselineVerified || day.liquidationValueCents === null) return;
+  day.openingEquityE0Cents = day.cashCents - day.externalFlowsCents + day.liquidationValueCents;
+  day.baselineVerified = true;
+  const limits = limitsFor(day.openingCashDCents, day.openingEquityE0Cents);
+  ctx.note("STATE", "DAY_BASELINE_SET", {
+    detail: {
+      dayUtc: day.dayUtc,
+      E0: day.openingEquityE0Cents,
+      C: day.cashCents,
+      F: day.externalFlowsCents,
+      L: day.liquidationValueCents,
+      lossHaltCents: limits.lossHaltCents,
+      totalExposureCapCents: limits.totalExposureCapCents,
+      perGameExposureCapCents: limits.perGameExposureCapCents,
     },
   });
 }

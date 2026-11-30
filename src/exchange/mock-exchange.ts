@@ -4,7 +4,7 @@
 
 import type { Clock } from "../clock.js";
 import type { HandleResult } from "../engine.js";
-import type { Command, EngineEvent, OrderId, Side } from "../types.js";
+import type { Command, EngineEvent, OrderId, Side, Ticker } from "../types.js";
 import type { ExchangeAdapter } from "./adapter.js";
 
 export type ScriptStep =
@@ -20,6 +20,7 @@ interface EngineLike {
 export class MockExchange implements ExchangeAdapter {
   readonly sent: Command[] = [];
   private readonly scripts = new Map<OrderId, ScriptStep[]>();
+  private readonly tickerScripts = new Map<Ticker, ScriptStep[][]>();
   private readonly outbox: EngineEvent[] = [];
   private n = 0;
 
@@ -30,10 +31,17 @@ export class MockExchange implements ExchangeAdapter {
     this.scripts.set(orderId, steps);
   }
 
+  /** Script the responses for the next order sent on a ticker (queued; used in send order). */
+  scriptNextOnTicker(ticker: Ticker, steps: ScriptStep[]): void {
+    const queue = this.tickerScripts.get(ticker) ?? [];
+    queue.push(steps);
+    this.tickerScripts.set(ticker, queue);
+  }
+
   async send(command: Command): Promise<void> {
     this.sent.push(command);
     if (command.kind === "CANCEL") return;
-    const steps = this.scripts.get(command.orderId) ?? [];
+    const steps = this.scripts.get(command.orderId) ?? this.tickerScripts.get(command.ticker)?.shift() ?? [];
     this.scripts.delete(command.orderId);
     this.respond(command.orderId, command.kind === "BUY_IOC" ? "BUY" : "SELL", steps);
   }

@@ -28,6 +28,7 @@ export function createInitialState(opts: InitialStateOptions): EngineState {
       filledBuysToday: 0,
       grossBuySpendCents: 0,
       carriedReservationsCents: 0,
+      baselineVerified: true, // the initial D and E0 are given
     },
     reservations: {},
     orders: {},

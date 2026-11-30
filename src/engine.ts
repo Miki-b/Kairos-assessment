@@ -7,7 +7,7 @@ import { bestYesAsk, isFresh, qualifyingYesDepth } from "./book.js";
 import { applyTrade, newSignal, startCooldown } from "./signal.js";
 import { RecordingAdapter, type ExchangeAdapter } from "./exchange/adapter.js";
 import type { EngineCtx } from "./context.js";
-import { maybeRollover } from "./day.js";
+import { maybeRollover, setDayBaseline } from "./day.js";
 import { checkExit } from "./exits.js";
 import { MODE_RULES, checkLossHalt, finishStoppingIfIdle, onOperatorAction } from "./modes.js";
 import { onFill, onOrderOutcome } from "./orders.js";
@@ -77,6 +77,20 @@ export class Engine {
       await this.beforeSend?.(this.state);
       for (const command of result.commands) await this.adapter.send(command);
       return result;
+    });
+  }
+
+  /** Trace a recovery after loadState(): what is still unresolved and that RESUME is required. */
+  noteRecovery(): void {
+    const open = Object.values(this.state.orders).filter((o) => o.status !== "TERMINAL");
+    this.note("STATE", "RECOVERED", {
+      detail: {
+        mode: this.state.mode,
+        needsResume: this.state.needsResume,
+        riskHalted: this.state.riskHalted,
+        openOrders: open.map((o) => `${o.orderId}:${o.side}:${o.status}`).join(",") || null,
+        reservedCents: Object.values(this.state.reservations).reduce((sum, r) => sum + r.remainingCents, 0),
+      },
     });
   }
 
@@ -168,6 +182,7 @@ export class Engine {
           eventId: event.id,
           detail: { liquidationValueCents: event.liquidationValueCents },
         });
+        setDayBaseline(this.ctx());
         return checkLossHalt(this.ctx());
       case "FILL":
       case "ORDER_OUTCOME": {
@@ -222,6 +237,7 @@ export class Engine {
     if (!MODE_RULES[state.mode].newEntries) return fail("MODE_NOT_LIVE", { mode: state.mode });
     if (state.riskHalted) return fail("RISK_HALTED");
     if (state.needsResume) return fail("NEEDS_RESUME");
+    if (!state.day.baselineVerified) return fail("NO_DAY_BASELINE", { dayUtc: state.day.dayUtc });
 
     const busy =
       (state.positions[ticker]?.qty ?? 0) > 0 ||
