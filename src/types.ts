@@ -1,0 +1,324 @@
+// Shared types for the engine: input events, output commands, modes and durable state.
+// Everything in EngineState is plain JSON (records and arrays, no Map/Set/Date/class instances)
+// so save/load is JSON.stringify / JSON.parse.
+
+/** Integer cents. */
+export type Cents = number;
+/** Epoch milliseconds, UTC. */
+export type Ms = number;
+export type Ticker = string;
+export type GameId = string;
+export type OrderId = string;
+export type IntentId = string;
+
+/** One book level: [priceCents, quantity in whole contracts]. */
+export type PriceLevel = readonly [priceCents: Cents, qty: number];
+
+// ---------------------------------------------------------------------------------------------
+// Input events
+//
+// Shapes follow the brief's suggested contract (page 3) with these documented changes:
+//  - every event has a `kind` discriminator so one stream can carry all event types;
+//  - OrderOutcome adds ACCEPTED (an ack, which is explicitly not a fill) and reports the
+//    exchange's cumulative filledQty so a TERMINAL outcome can be reconciled against fills;
+//  - OperatorAction, ExternalFlow and Valuation carry an id and a timestamp;
+//  - ExternalFlow and Valuation are added for the loss formula's F and L inputs.
+// ---------------------------------------------------------------------------------------------
+
+export interface TradeEvent {
+  kind: "TRADE";
+  id: string; // unique event ID; duplicates are ignored
+  ticker: Ticker; // contract the trade happened on
+  gameId: GameId; // canonical game the contract belongs to
+  seq: number; // per-stream sequence number; must strictly increase
+  executedAtMs: Ms; // exchange execution time; future values are rejected
+  receivedAtMs: Ms; // when we received it (for staleness)
+  priceCents: Cents; // trade price, 1..99
+}
+
+export interface BookEvent {
+  kind: "BOOK";
+  id: string; // unique event ID
+  ticker: Ticker;
+  seq: number; // per-stream sequence number
+  executedAtMs: Ms; // exchange snapshot time
+  receivedAtMs: Ms;
+  yesBids: PriceLevel[]; // bids to buy YES; we SELL into these
+  noBids: PriceLevel[]; // bids to buy NO; YES ask = 100 - NO bid, we BUY from these
+}
+
+export type Side = "BUY" | "SELL";
+
+export interface FillEvent {
+  kind: "FILL";
+  fillId: string; // stable fill ID; a repeated fillId must not change state twice
+  orderId: OrderId; // order this fill belongs to
+  side: Side;
+  qty: number; // contracts filled in this report (> 0)
+  priceCents: Cents; // execution price per contract
+  feeCents: Cents; // fee for this fill (mock: 1 cent per contract)
+  executedAtMs: Ms;
+  receivedAtMs: Ms;
+}
+
+export type OutcomeStatus = "ACCEPTED" | "TERMINAL" | "UNKNOWN";
+
+export interface OrderOutcomeEvent {
+  kind: "ORDER_OUTCOME";
+  id: string; // unique event ID
+  orderId: OrderId;
+  status: OutcomeStatus; // ACCEPTED = ack only; TERMINAL = no more fills; UNKNOWN = can't tell
+  filledQty?: number; // exchange-reported cumulative filled qty (TERMINAL only)
+  receivedAtMs: Ms;
+}
+
+export type OperatorActionKind = "PAUSE" | "STOP" | "RESUME";
+
+export interface OperatorActionEvent {
+  kind: "OPERATOR";
+  id: string;
+  action: OperatorActionKind;
+  atMs: Ms;
+}
+
+/** External net allocated flow F (deposit > 0, withdrawal < 0). Cash moves by the same amount. */
+export interface ExternalFlowEvent {
+  kind: "EXTERNAL_FLOW";
+  id: string;
+  amountCents: Cents;
+  atMs: Ms;
+}
+
+/** Conservative net liquidation value L of held positions, supplied by fixtures. */
+export interface ValuationEvent {
+  kind: "VALUATION";
+  id: string;
+  liquidationValueCents: Cents;
+  atMs: Ms;
+}
+
+export type EngineEvent =
+  | TradeEvent
+  | BookEvent
+  | FillEvent
+  | OrderOutcomeEvent
+  | OperatorActionEvent
+  | ExternalFlowEvent
+  | ValuationEvent;
+
+// ---------------------------------------------------------------------------------------------
+// Output commands (simulated writes; the engine returns them, the mock adapter executes them)
+// ---------------------------------------------------------------------------------------------
+
+export interface BuyIocCommand {
+  kind: "BUY_IOC";
+  intentId: IntentId;
+  orderId: OrderId; // engine-assigned, stable, so outcomes/fills can be matched after restart
+  ticker: Ticker;
+  qty: number;
+  limitPriceCents: Cents; // always the 80-cent cap
+}
+
+export interface SellIocCommand {
+  kind: "SELL_IOC";
+  intentId: IntentId;
+  orderId: OrderId;
+  ticker: Ticker;
+  qty: number; // never more than verified owned quantity
+  limitPriceCents: Cents; // floor = max(1, fresh best YES bid - 2)
+}
+
+export interface CancelCommand {
+  kind: "CANCEL";
+  orderId: OrderId;
+  ticker: Ticker;
+}
+
+export type Command = BuyIocCommand | SellIocCommand | CancelCommand;
+
+// ---------------------------------------------------------------------------------------------
+// Modes
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * LIVE      guarded buys and verified exits (simulated)
+ * EXIT_ONLY no buys; cancel/reconcile pending buys; exits continue
+ * OFF       no write commands at all, not even cancels
+ * DEMO      separate ledger; never manages production state
+ * STOPPING  only cancel/reconcile existing orders; no new buy or sell
+ */
+export type Mode = "LIVE" | "EXIT_ONLY" | "OFF" | "DEMO" | "STOPPING";
+
+// ---------------------------------------------------------------------------------------------
+// Durable engine state
+// ---------------------------------------------------------------------------------------------
+
+/** A book snapshot kept in state (latest book per ticker, and the entry reference book). */
+export interface BookSnapshot {
+  eventId: string; // ID of the BookEvent it came from
+  seq: number;
+  executedAtMs: Ms;
+  receivedAtMs: Ms;
+  yesBids: PriceLevel[];
+  noBids: PriceLevel[];
+}
+
+export interface DayLedger {
+  dayUtc: string; // "YYYY-MM-DD" UTC day this ledger belongs to
+  openingCashDCents: Cents; // D, frozen at day open; deposits/sales never change it
+  openingEquityE0Cents: Cents; // E0, frozen at day open
+  cashCents: Cents; // C, actual cash now (reservations are NOT subtracted here)
+  externalFlowsCents: Cents; // F, net external allocations today (counted in the loss formula)
+  liquidationValueCents: Cents | null; // L, latest conservative valuation; null = not yet known
+  filledBuysToday: number; // buy orders with at least one positive fill today (max 100)
+  grossBuySpendCents: Cents; // total buy debits today incl. fees; sales never reduce it
+}
+
+/** Money and a quota slot held for a buy order until it is filled or confirmed finished. */
+export interface Reservation {
+  orderId: OrderId; // the buy order holding this reservation
+  ticker: Ticker;
+  gameId: GameId;
+  originalMaxDebitCents: Cents; // qty * (80 cap + fee) at submission
+  remainingCents: Cents; // part not yet replaced by verified fills; released only on confirmation
+  holdsEntrySlot: boolean; // true until the first positive fill (becomes a count) or terminal zero-fill
+}
+
+export type OrderStatus =
+  | "SENT" // command emitted, nothing heard back yet
+  | "ACCEPTED" // acknowledged by the exchange; not a fill
+  | "TERMINAL" // finished; no more fills will come
+  | "UNKNOWN"; // status can't be determined; blocks re-entry / duplicate sells until reconciled
+
+/** One intent = one order (one-shot IOC). Buys are entries; sells are exits. */
+export interface Order {
+  orderId: OrderId;
+  intentId: IntentId;
+  side: Side;
+  ticker: Ticker;
+  gameId: GameId;
+  qty: number; // requested quantity
+  limitPriceCents: Cents;
+  status: OrderStatus;
+  filledQty: number; // sum of applied fill quantities
+  filledNotionalCents: Cents; // sum of qty * price over applied fills
+  feesCents: Cents; // sum of applied fill fees
+  fillIds: string[]; // fills applied to this order
+  createdAtMs: Ms;
+  terminalAtMs: Ms | null; // when it became TERMINAL (exit retry timer starts here)
+}
+
+/** Latched exit state; once triggered it stays triggered through rebounds and restarts. */
+export interface ExitState {
+  latched: boolean; // stop triggered; keep selling until flat
+  latchedAtMs: Ms | null;
+  activeSellOrderId: OrderId | null; // sell in flight (SENT/ACCEPTED/UNKNOWN); blocks another sell
+  lastSellTerminalAtMs: Ms | null; // for the 2-second retry wait after a partial exit
+}
+
+export interface Position {
+  ticker: Ticker;
+  gameId: GameId;
+  qty: number; // verified bot-owned contracts (from applied fills only)
+  costCents: Cents; // remaining entry cost (price * qty) of held contracts
+  feesCents: Cents; // remaining entry fees of held contracts
+  entryBook: BookSnapshot; // fresh pre-submission book: the fixed stop reference
+  entryQty: number; // total filled entry quantity; B_entry is computed for this quantity
+  entryProceedsCents: Cents; // B_entry gross proceeds: selling entryQty into entryBook's YES bids
+  exit: ExitState;
+}
+
+/** Per-ticker entry-signal state. */
+export interface SignalState {
+  lastTradePriceCents: Cents | null; // previous accepted trade price; crossing needs < 80 then >= 80
+  armedUntilMs: Ms | null; // arm expiry (low trade's execution time + 60s); null = not armed
+  armedByTradeId: string | null; // trade that set/renewed the arm
+  consumed: boolean; // the current arm already produced a crossing (bought or skipped)
+  cooldownUntilMs: Ms | null; // no arming before this time; a new low is required afterwards
+}
+
+export type TraceKind = "COMMAND" | "SKIP" | "BLOCK" | "IGNORE" | "STATE";
+
+export type ReasonCode =
+  // event hygiene
+  | "DUPLICATE_EVENT"
+  | "DUPLICATE_FILL"
+  | "OUT_OF_ORDER"
+  | "STALE_EVENT"
+  | "FUTURE_TIMESTAMP"
+  // signal
+  | "ARMED"
+  | "ARM_RENEWED"
+  | "ARM_EXPIRED"
+  | "NOT_ARMED"
+  | "ARM_CONSUMED"
+  | "IN_COOLDOWN"
+  | "CROSSING"
+  // entry guards
+  | "MODE_BLOCKS_BUY"
+  | "RISK_HALTED"
+  | "NEEDS_RESUME"
+  | "ACTIVE_INTENT_OR_POSITION"
+  | "UNKNOWN_ORDER_BLOCKS"
+  | "BOOK_MISSING"
+  | "BOOK_STALE"
+  | "NO_ASK"
+  | "ASK_ABOVE_CAP"
+  | "INSUFFICIENT_DEPTH"
+  | "SIZE_ZERO"
+  | "QUOTA_FULL"
+  | "SLOTS_FULL"
+  | "CASH"
+  | "DAILY_SPEND"
+  | "EXPOSURE_TOTAL"
+  | "EXPOSURE_GAME"
+  // orders and fills
+  | "BUY_SENT"
+  | "SELL_SENT"
+  | "CANCEL_SENT"
+  | "FILL_APPLIED"
+  | "ORDER_ACCEPTED"
+  | "ORDER_TERMINAL"
+  | "ORDER_UNKNOWN"
+  | "RESERVATION_RELEASED"
+  // exits
+  | "EXIT_LATCHED"
+  | "EXIT_NO_BIDS"
+  | "EXIT_RETRY_WAIT"
+  | "EXIT_SELL_PENDING"
+  | "MODE_BLOCKS_SELL"
+  // modes and risk
+  | "MODE_CHANGED"
+  | "MODE_UNCHANGED"
+  | "LOSS_HALT"
+  | "RESUMED";
+
+/** One line of the audit trace: what happened and why. */
+export interface TraceEntry {
+  n: number; // running index within the trace
+  atMs: Ms; // engine clock time
+  kind: TraceKind;
+  reason: ReasonCode;
+  eventId?: string; // input event that caused it
+  ticker?: Ticker;
+  command?: Command; // set when kind = COMMAND
+  detail?: Record<string, string | number | boolean | null>; // numbers behind the decision
+}
+
+export interface EngineState {
+  schemaVersion: 1; // bump if the saved shape changes
+  mode: Mode; // current operating mode
+  riskHalted: boolean; // loss halt latched; only a new day / explicit owner action may clear it
+  needsResume: boolean; // set after load/recovery; new entries wait for an explicit RESUME
+  day: DayLedger; // today's frozen D/E0, cash, flows, counts and spend
+  reservations: Record<OrderId, Reservation>; // money + slots held for unresolved buys
+  orders: Record<OrderId, Order>; // every order this day, with status and applied fills
+  positions: Record<Ticker, Position>; // held positions, one per contract
+  signals: Record<Ticker, SignalState>; // entry-signal state per contract
+  books: Record<Ticker, BookSnapshot>; // latest accepted book per contract
+  lastSeq: Record<string, number>; // last accepted seq per stream ("TRADE:<ticker>", "BOOK:<ticker>")
+  seenEventIds: Record<string, true>; // processed event IDs (duplicate/replay protection)
+  seenFillIds: Record<string, true>; // applied fill IDs (a fill can never apply twice)
+  nextId: number; // counter for deterministic intent/order IDs
+  trace: TraceEntry[]; // audit trace of commands and skip/block reasons
+}

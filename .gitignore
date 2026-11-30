@@ -1,0 +1,8 @@
+node_modules/
+out/
+.env
+.env.*
+panel/dist/
+.claude/settings.local.json
+*.log
+docs/*.pdf
