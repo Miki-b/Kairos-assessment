@@ -174,6 +174,7 @@ export interface DayLedger {
   liquidationValueCents: Cents | null; // L, latest conservative valuation; null = not yet known
   filledBuysToday: number; // buy orders with at least one positive fill today (max 100)
   grossBuySpendCents: Cents; // total buy debits today incl. fees; sales never reduce it
+  carriedReservationsCents: Cents; // open buy reservations carried in from the previous day at open
 }
 
 /** Money and a quota slot held for a buy order until it is filled or confirmed finished. */
@@ -309,7 +310,9 @@ export type ReasonCode =
   | "MODE_TRANSITION_REJECTED"
   | "MODE_UNCHANGED"
   | "LOSS_HALT"
-  | "RESUMED";
+  | "RESUMED"
+  | "DAY_ROLLOVER"
+  | "FILL_FROM_PREVIOUS_DAY"; // fill executed before the current day began; booked to the current day
 
 /** One line of the audit trace: what happened and why. */
 export interface TraceEntry {
@@ -339,4 +342,5 @@ export interface EngineState {
   seenFillIds: Record<string, true>; // applied fill IDs (a fill can never apply twice)
   nextId: number; // counter for deterministic intent/order IDs
   trace: TraceEntry[]; // audit trace of commands and skip/block reasons
+  closedDays: DayLedger[]; // previous days' ledgers as they stood at rollover
 }

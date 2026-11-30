@@ -7,6 +7,7 @@ import { bestYesAsk, isFresh, qualifyingYesDepth } from "./book.js";
 import { applyTrade, newSignal, startCooldown } from "./signal.js";
 import { RecordingAdapter, type ExchangeAdapter } from "./exchange/adapter.js";
 import type { EngineCtx } from "./context.js";
+import { maybeRollover } from "./day.js";
 import { checkExit } from "./exits.js";
 import { MODE_RULES, checkLossHalt, finishStoppingIfIdle, onOperatorAction } from "./modes.js";
 import { onFill, onOrderOutcome } from "./orders.js";
@@ -86,6 +87,7 @@ export class Engine {
   handle(event: EngineEvent): HandleResult {
     this.out = { commands: [], trace: [] };
     if (this.accept(event)) {
+      maybeRollover(this.ctx(), event); // close the old day before applying a new-day event
       this.dispatch(event);
       finishStoppingIfIdle(this.ctx());
     }

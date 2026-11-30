@@ -27,6 +27,7 @@ export function createInitialState(opts: InitialStateOptions): EngineState {
       liquidationValueCents: null,
       filledBuysToday: 0,
       grossBuySpendCents: 0,
+      carriedReservationsCents: 0,
     },
     reservations: {},
     orders: {},
@@ -38,5 +39,6 @@ export function createInitialState(opts: InitialStateOptions): EngineState {
     seenFillIds: {},
     nextId: 1,
     trace: [],
+    closedDays: [],
   };
 }

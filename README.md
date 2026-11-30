@@ -6,8 +6,8 @@ credentials, real or demo trading. "LIVE" is just a simulated mode name.
 
 > Status: work in progress. Implemented: event intake, entry signal, sizing, atomic admission, the
 > daily quota, exposure caps, fills and order outcomes (including UNKNOWN), write-ahead JSON
-> persistence, fixed latched exits, modes with START/PAUSE/STOP/RESUME, and the loss halt. Not yet:
-> UTC day rollover, the replay runner and the panel.
+> persistence, fixed latched exits, modes with START/PAUSE/STOP/RESUME, the loss halt and UTC day
+> rollover. Not yet: the replay runner and the panel.
 
 ## Commands
 
@@ -181,6 +181,41 @@ OFF/DEMO/STOPPING keep their mode, so they gain no write permission. Positions a
 of the halt; already-latched exits keep selling where the mode allows it. The halt is saved to disk,
 and RESUME, START, recovery, a deposit or a valuation that bounces back cannot clear it.
 
+## Day rollover
+
+`src/day.ts`. The day is the UTC date of **event time**, not the wall clock:
+- trades, books and fills use `executedAtMs`;
+- order outcomes use `receivedAtMs`;
+- operator actions, flows and valuations use `atMs`.
+
+An event time later than the engine clock is capped at the clock, so a future-dated report cannot
+open the next day early. 00:00:00.000 belongs to the new day.
+
+**Closing and opening.** On the first accepted event of a new UTC day, the old ledger is closed
+(kept in `closedDays`) **before** the event is applied. The new day opens with:
+- `D` = cash at rollover and `E0` = cash + L (missing L counts as 0), both frozen for the day;
+- limits recomputed with `limitsFor(D, E0)`;
+- the buy count, gross spend and F reset to 0.
+
+`DAY_ROLLOVER` traces both days, D, E0, L, every limit, the carried reservations and pending slots,
+and the free cash and spend remaining at open.
+
+**What carries over unchanged:** reservations (including UNKNOWN orders' full reservations), pending
+entry slots, positions, latched exits, signal arms and cooldowns, and `riskHalted`. Carried
+reservations count against the new day's free cash, exposure, spend remaining and quota sum. D is
+the full cash: a reservation never debits cash, and the spend-remaining formula
+(D − gross spend − reservations) already subtracts it, so it is not subtracted twice.
+
+**Which day a fill belongs to.** A fill is booked to the day it executed. A first fill after midnight
+counts as a buy in the new day, converting the carried slot there. A fill that executed before the
+current day began but arrived after the rollover cannot go back into a closed day. It is booked to
+the current day and traced as `FILL_FROM_PREVIOUS_DAY`; this is the conservative choice, because it
+counts against today's limits.
+
+**Risk halt.** The halt does not clear at rollover. Page 3 lists only what cannot clear it (restart,
+price recovery, deposit) and gives no reset rule, so for now it needs an owner decision (see design
+note A).
+
 ## Concurrency
 
 `engine.submit(event)` is the admission boundary. Two layers protect the 100-buy quota and the
@@ -232,7 +267,10 @@ Tracked automatically through Claude Code hooks in `TIME_LOG.jsonl`; run `npm ru
 
 - The liquidation value L comes from fixtures (`VALUATION` events) and is not re-marked between them.
   Production would value positions continuously (see design note B).
-- UTC day rollover is not implemented yet.
+- **Unverified opening baseline.** At rollover, a missing L is treated as 0, so E0 = cash, and new
+  entries are not blocked. Production should refuse new entries until a verified midnight valuation
+  exists (design note B).
+- **The risk halt has no reset path.** It survives rollover, and resetting it needs an owner decision.
 - DEMO has no separate ledger; it only guarantees no production writes.
 - *(more to be filled in)*
 

@@ -3,6 +3,7 @@
 
 import { grossProceeds } from "./book.js";
 import type { EngineCtx } from "./context.js";
+import { utcDay, utcDayStartMs } from "./day.js";
 import { newSignal, startCooldown } from "./signal.js";
 import type { FillEvent, Order, OrderOutcomeEvent } from "./types.js";
 
@@ -32,6 +33,15 @@ export function onFill(ctx: EngineCtx, fill: FillEvent): void {
     if (fill.qty > owned) {
       return ctx.note("IGNORE", "FILL_EXCEEDS_POSITION", { ...withTicker, detail: { ownedQty: owned, fillQty: fill.qty } });
     }
+  }
+
+  // A fill that executed before the current day began (it arrived after rollover) is booked to
+  // the current day: the old day is closed, and counting it now is the conservative choice.
+  if (fill.executedAtMs < utcDayStartMs(state.day.dayUtc)) {
+    ctx.note("STATE", "FILL_FROM_PREVIOUS_DAY", {
+      ...withTicker,
+      detail: { executedDay: utcDay(fill.executedAtMs), bookedDay: state.day.dayUtc },
+    });
   }
 
   // Common bookkeeping for an applied fill.
