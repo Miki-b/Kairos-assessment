@@ -7,7 +7,7 @@ credentials, real or demo trading. "LIVE" is just a simulated mode name.
 > Status: work in progress. Implemented: event intake, entry signal, sizing, atomic admission, the
 > daily quota, exposure caps, fills and order outcomes (including UNKNOWN), write-ahead JSON
 > persistence, fixed latched exits, modes with START/PAUSE/STOP/RESUME, the loss halt and UTC day
-> rollover, the replay runner with fixtures. Not yet: the panel.
+> rollover, the replay runner with fixtures, and a read-only React/Vite panel.
 
 ## Commands
 
@@ -17,7 +17,10 @@ credentials, real or demo trading. "LIVE" is just a simulated mode name.
 | Type check | `npm run typecheck` |
 | Tests | `npm test` |
 | Replay (exports to `out/`) | `npm run replay -- fixtures/demo-day.json` (or `fixtures/loss-halt.json`; an optional second argument sets the output folder, e.g. `npm run replay -- fixtures/loss-halt.json out/loss-halt`) |
-| Panel | *(not created yet; will live in `panel/`)* |
+| Panel (first time) | `npm ci --prefix panel` |
+| Panel data | `npm run panel:data` (copies `out/snapshot.json`; or pass a path, e.g. `npm run panel:data -- docs/sample-run-loss-halt/snapshot.json`) |
+| Panel (dev server) | `npm run panel`, then open the printed URL (http://localhost:5173) |
+| Panel build | `npm run panel:build` (runs the panel typecheck, then `vite build` into `panel/dist/`) |
 | Time report | `npm run time` |
 
 ## Runtime
@@ -32,8 +35,8 @@ src/            engine code (no React; the only I/O is persistence/replay)
 src/exchange/   scripted mock exchange adapter
 fixtures/       deterministic JSON event streams
 test/           tests: book/config helpers, plus one file per public group t1..t6
-panel/          React + Vite status panel (separate package.json)
-docs/           design notes
+panel/          React + Vite read-only panel (separate package.json)
+docs/           design notes, sample runs
 out/            replay exports (gitignored)
 ```
 
@@ -241,6 +244,37 @@ Fixtures:
   rollover that blocks entries until the day-2 baseline valuation.
 - **`loss-halt.json`** uses the T6 numbers and ends halted.
 
+## Panel
+
+`panel/` is a separate React + Vite + TypeScript package, read-only and with no UI library. It loads
+`panel/public/snapshot.json`; a demo-day copy is committed, so `npm run panel` works right after
+install. Use **Load snapshot…** to open any other snapshot (for example
+`docs/sample-run-loss-halt/snapshot.json`) without rebuilding. The snapshot types come from
+`src/status.ts` and `src/types.ts` through type-only imports, so they are not duplicated and no
+engine code is bundled.
+
+What it shows:
+- **Status bar:** mode, risk halt, needs-resume, UTC day, last event time, and the current
+  entry-block reasons.
+- **Day card:** D, E0 (marked provisional until the day baseline is set), the 1% limit, cash, open
+  reservations, free cash, F, L, exposure, loss against the halt threshold, buys used out of 100
+  (plus pending), and gross spend against D.
+- **Positions:** held qty, cost, the B_entry(q) stop reference, B(q) now (fresh books only), the exit
+  latch, the active sell and realized P&L.
+- **Orders:** status (UNKNOWN highlighted, cancels noted), filled qty and the reservation left.
+- **Trace:** filters by category, ticker and text. Commands, skips and blocks are coloured
+  differently.
+
+The START/PAUSE/RESUME/STOP buttons are shown disabled. This is a read-only view of a replay, and
+the brief requires no control buttons. All money is shown in dollars, as formatting only; the
+values stay in integer cents.
+
+## Sample runs
+
+Committed outputs, so nothing needs to be run to review them:
+- `docs/sample-run/`: `snapshot.json` and `trace.jsonl` from `fixtures/demo-day.json`.
+- `docs/sample-run-loss-halt/`: the same from `fixtures/loss-halt.json`.
+
 ## Day rollover
 
 `src/day.ts`. The day is the UTC date of **event time**, not the wall clock:
@@ -347,3 +381,6 @@ Tracked automatically through Claude Code hooks in `TIME_LOG.jsonl`; run `npm ru
   - `vitest`: test runner
   - `tsx`: runs TypeScript scripts (replay) without a build step
   - `@types/node`: Node type definitions
+- **Panel libraries** (`panel/package.json`): `react` and `react-dom` (UI), `vite` and
+  `@vitejs/plugin-react` (dev server and build), `typescript`, `@types/react` and
+  `@types/react-dom`.

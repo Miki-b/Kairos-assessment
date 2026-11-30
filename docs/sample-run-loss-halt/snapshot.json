@@ -1,0 +1,439 @@
+{
+  "fixture": "loss-halt",
+  "atMs": 1796032891000,
+  "at": "2026-11-30T10:01:31.000Z",
+  "mode": "EXIT_ONLY",
+  "riskHalted": true,
+  "needsResume": false,
+  "entryBlockers": [
+    "MODE_NOT_LIVE",
+    "RISK_HALTED"
+  ],
+  "day": {
+    "dayUtc": "2026-11-30",
+    "D": 50000,
+    "E0": 50000,
+    "baselineVerified": true,
+    "limits": {
+      "maxBuyDebitCents": 500,
+      "lossHaltCents": 2500,
+      "totalExposureCapCents": 10000,
+      "perGameExposureCapCents": 1000
+    },
+    "cashCents": 50000,
+    "reservedCents": 0,
+    "freeCashCents": 50000,
+    "externalFlowsCents": 10000,
+    "liquidationValueCents": 9000,
+    "lossCents": 1000,
+    "filledBuys": 0,
+    "pendingEntrySlots": 0,
+    "maxFilledBuys": 100,
+    "grossBuySpendCents": 0,
+    "exposureCents": 0,
+    "activeContracts": 0
+  },
+  "closedDays": [],
+  "tickers": {
+    "GAME1-HOME": {
+      "gameId": null,
+      "position": null,
+      "signal": {
+        "lastTradePriceCents": 80,
+        "armedUntilMs": 1796032861000,
+        "armedByTradeId": "trade-1",
+        "consumed": true,
+        "cooldownUntilMs": 1796032866000
+      },
+      "bookFresh": false,
+      "openOrders": []
+    },
+    "GAME2-HOME": {
+      "gameId": null,
+      "position": null,
+      "signal": {
+        "lastTradePriceCents": 80,
+        "armedUntilMs": 1796032950000,
+        "armedByTradeId": "trade-10",
+        "consumed": true,
+        "cooldownUntilMs": 1796032951000
+      },
+      "bookFresh": true,
+      "openOrders": []
+    }
+  },
+  "state": {
+    "schemaVersion": 1,
+    "mode": "EXIT_ONLY",
+    "riskHalted": true,
+    "needsResume": false,
+    "day": {
+      "dayUtc": "2026-11-30",
+      "openingCashDCents": 50000,
+      "openingEquityE0Cents": 50000,
+      "cashCents": 50000,
+      "externalFlowsCents": 10000,
+      "liquidationValueCents": 9000,
+      "filledBuysToday": 0,
+      "grossBuySpendCents": 0,
+      "carriedReservationsCents": 0,
+      "baselineVerified": true
+    },
+    "reservations": {},
+    "orders": {
+      "order-1": {
+        "orderId": "order-1",
+        "intentId": "intent-1",
+        "side": "BUY",
+        "ticker": "GAME1-HOME",
+        "gameId": "GAME1",
+        "qty": 6,
+        "limitCents": 80,
+        "status": "TERMINAL",
+        "filledQty": 0,
+        "filledNotionalCents": 0,
+        "feesCents": 0,
+        "fillIds": [],
+        "createdAtMs": 1796032802000,
+        "terminalAtMs": 1796032806000,
+        "entryBook": {
+          "eventId": "book-2",
+          "seq": 1,
+          "executedAtMs": 1796032801500,
+          "receivedAtMs": 1796032801500,
+          "yesBids": [
+            [
+              79,
+              10
+            ]
+          ],
+          "noBids": [
+            [
+              20,
+              10
+            ]
+          ]
+        },
+        "reportedFilledQty": 0,
+        "cancelRequestedAtMs": 1796032805000
+      }
+    },
+    "positions": {},
+    "signals": {
+      "GAME1-HOME": {
+        "lastTradePriceCents": 80,
+        "armedUntilMs": 1796032861000,
+        "armedByTradeId": "trade-1",
+        "consumed": true,
+        "cooldownUntilMs": 1796032866000
+      },
+      "GAME2-HOME": {
+        "lastTradePriceCents": 80,
+        "armedUntilMs": 1796032950000,
+        "armedByTradeId": "trade-10",
+        "consumed": true,
+        "cooldownUntilMs": 1796032951000
+      }
+    },
+    "books": {
+      "GAME1-HOME": {
+        "eventId": "book-2",
+        "seq": 1,
+        "executedAtMs": 1796032801500,
+        "receivedAtMs": 1796032801500,
+        "yesBids": [
+          [
+            79,
+            10
+          ]
+        ],
+        "noBids": [
+          [
+            20,
+            10
+          ]
+        ]
+      },
+      "GAME2-HOME": {
+        "eventId": "book-11",
+        "seq": 1,
+        "executedAtMs": 1796032890500,
+        "receivedAtMs": 1796032890500,
+        "yesBids": [
+          [
+            79,
+            10
+          ]
+        ],
+        "noBids": [
+          [
+            20,
+            10
+          ]
+        ]
+      }
+    },
+    "lastSeq": {
+      "TRADE:GAME1-HOME": 2,
+      "BOOK:GAME1-HOME": 1,
+      "TRADE:GAME2-HOME": 2,
+      "BOOK:GAME2-HOME": 1
+    },
+    "seenEventIds": {
+      "valuation-0": true,
+      "trade-1": true,
+      "book-2": true,
+      "trade-3": true,
+      "valuation-4": true,
+      "terminal-5": true,
+      "flow-6": true,
+      "valuation-7": true,
+      "resume-9": true,
+      "trade-10": true,
+      "book-11": true,
+      "trade-12": true
+    },
+    "seenFillIds": {},
+    "nextId": 2,
+    "closedDays": []
+  },
+  "trace": [
+    {
+      "n": 0,
+      "atMs": 1796032800000,
+      "kind": "STATE",
+      "reason": "VALUATION_APPLIED",
+      "eventId": "valuation-0",
+      "detail": {
+        "liquidationValueCents": 7600
+      }
+    },
+    {
+      "n": 1,
+      "atMs": 1796032801000,
+      "kind": "SIGNAL",
+      "reason": "ARMED",
+      "eventId": "trade-1",
+      "ticker": "GAME1-HOME",
+      "detail": {
+        "priceCents": 79,
+        "armedUntilMs": 1796032861000
+      }
+    },
+    {
+      "n": 2,
+      "atMs": 1796032802000,
+      "kind": "SIGNAL",
+      "reason": "CROSSING",
+      "eventId": "trade-3",
+      "ticker": "GAME1-HOME",
+      "detail": {
+        "priceCents": 80,
+        "armedUntilMs": 1796032861000
+      }
+    },
+    {
+      "n": 3,
+      "atMs": 1796032802000,
+      "kind": "COMMAND",
+      "reason": "BUY_SENT",
+      "eventId": "trade-3",
+      "ticker": "GAME1-HOME",
+      "command": {
+        "kind": "BUY_IOC",
+        "intentId": "intent-1",
+        "orderId": "order-1",
+        "ticker": "GAME1-HOME",
+        "gameId": "GAME1",
+        "qty": 6,
+        "limitCents": 80
+      },
+      "detail": {
+        "qty": 6,
+        "binding": "maxBuyDebit",
+        "maxQty_maxBuyDebit": 6,
+        "maxQty_freeCash": 493,
+        "maxQty_dailySpend": 617,
+        "maxQty_totalExposure": 123,
+        "maxQty_gameExposure": 12,
+        "maxQty_slots": null,
+        "maxQty_askQty": 10,
+        "depth": 10,
+        "askCents": 80,
+        "reservedCents": 486
+      }
+    },
+    {
+      "n": 4,
+      "atMs": 1796032805000,
+      "kind": "STATE",
+      "reason": "VALUATION_APPLIED",
+      "eventId": "valuation-4",
+      "detail": {
+        "liquidationValueCents": 7500
+      }
+    },
+    {
+      "n": 5,
+      "atMs": 1796032805000,
+      "kind": "STATE",
+      "reason": "LOSS_HALT",
+      "detail": {
+        "loss": 2500,
+        "E0": 50000,
+        "F": 0,
+        "C": 40000,
+        "L": 7500,
+        "thresholdCents": 2500,
+        "mode": "LIVE"
+      }
+    },
+    {
+      "n": 6,
+      "atMs": 1796032805000,
+      "kind": "STATE",
+      "reason": "MODE_CHANGED",
+      "detail": {
+        "from": "LIVE",
+        "to": "EXIT_ONLY",
+        "actor": "risk",
+        "cause": "LOSS_HALT"
+      }
+    },
+    {
+      "n": 7,
+      "atMs": 1796032805000,
+      "kind": "COMMAND",
+      "reason": "CANCEL_SENT",
+      "ticker": "GAME1-HOME",
+      "command": {
+        "kind": "CANCEL",
+        "orderId": "order-1",
+        "ticker": "GAME1-HOME"
+      },
+      "detail": {
+        "orderId": "order-1",
+        "side": "BUY",
+        "status": "SENDING"
+      }
+    },
+    {
+      "n": 8,
+      "atMs": 1796032806000,
+      "kind": "STATE",
+      "reason": "ORDER_TERMINAL",
+      "eventId": "terminal-5",
+      "ticker": "GAME1-HOME",
+      "detail": {
+        "orderId": "order-1",
+        "reportedFilledQty": 0,
+        "recordedFilledQty": 0,
+        "repeat": false
+      }
+    },
+    {
+      "n": 9,
+      "atMs": 1796032806000,
+      "kind": "STATE",
+      "reason": "RESERVATION_RELEASED",
+      "ticker": "GAME1-HOME",
+      "detail": {
+        "orderId": "order-1",
+        "releasedCents": 486,
+        "slotReleased": true
+      }
+    },
+    {
+      "n": 10,
+      "atMs": 1796032810000,
+      "kind": "STATE",
+      "reason": "EXTERNAL_FLOW_APPLIED",
+      "eventId": "flow-6",
+      "detail": {
+        "amountCents": 10000
+      }
+    },
+    {
+      "n": 11,
+      "atMs": 1796032811000,
+      "kind": "STATE",
+      "reason": "VALUATION_APPLIED",
+      "eventId": "valuation-7",
+      "detail": {
+        "liquidationValueCents": 9000
+      }
+    },
+    {
+      "n": 12,
+      "atMs": 1796032815000,
+      "kind": "STATE",
+      "reason": "RECOVERED",
+      "detail": {
+        "mode": "EXIT_ONLY",
+        "needsResume": true,
+        "riskHalted": true,
+        "openOrders": null,
+        "reservedCents": 0
+      }
+    },
+    {
+      "n": 13,
+      "atMs": 1796032820000,
+      "kind": "STATE",
+      "reason": "RESUMED",
+      "eventId": "resume-9",
+      "detail": {
+        "actor": "operator",
+        "riskHalted": true
+      }
+    },
+    {
+      "n": 14,
+      "atMs": 1796032820000,
+      "kind": "STATE",
+      "reason": "MODE_UNCHANGED",
+      "eventId": "resume-9",
+      "detail": {
+        "from": "EXIT_ONLY",
+        "to": "EXIT_ONLY",
+        "actor": "operator",
+        "cause": "RESUME"
+      }
+    },
+    {
+      "n": 15,
+      "atMs": 1796032890000,
+      "kind": "SIGNAL",
+      "reason": "ARMED",
+      "eventId": "trade-10",
+      "ticker": "GAME2-HOME",
+      "detail": {
+        "priceCents": 79,
+        "armedUntilMs": 1796032950000
+      }
+    },
+    {
+      "n": 16,
+      "atMs": 1796032891000,
+      "kind": "SIGNAL",
+      "reason": "CROSSING",
+      "eventId": "trade-12",
+      "ticker": "GAME2-HOME",
+      "detail": {
+        "priceCents": 80,
+        "armedUntilMs": 1796032950000
+      }
+    },
+    {
+      "n": 17,
+      "atMs": 1796032891000,
+      "kind": "SKIP",
+      "reason": "MODE_NOT_LIVE",
+      "eventId": "trade-12",
+      "ticker": "GAME2-HOME",
+      "detail": {
+        "mode": "EXIT_ONLY"
+      }
+    }
+  ]
+}

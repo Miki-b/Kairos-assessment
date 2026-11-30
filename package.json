@@ -10,6 +10,9 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "replay": "tsx src/replay.ts",
+    "panel": "npm --prefix panel run dev",
+    "panel:build": "npm --prefix panel run build",
+    "panel:data": "node scripts/panel-data.mjs",
     "time": "node scripts/time-report.mjs"
   },
   "devDependencies": {
