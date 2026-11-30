@@ -60,7 +60,7 @@ describe("T5 unknown outcomes and restart", () => {
     expect(reasons(other)).toEqual(["CROSSING", "NEEDS_RESUME"]);
 
     const resume = await h.engine.submit({ kind: "OPERATOR", id: "op-resume", action: "RESUME", atMs: T0 + 7_000 });
-    expect(reasons(resume)).toEqual(["RESUMED"]);
+    expect(reasons(resume)).toEqual(["RESUMED", "MODE_UNCHANGED"]);
     expect(h.state.needsResume).toBe(false);
 
     // Even with a freshly armed signal, the one-per-contract guard blocks MKT-A while order-1 is UNKNOWN.

@@ -168,6 +168,7 @@ export class Harness {
       terminalAtMs: null,
       entryBook: SEED_BOOK,
       reportedFilledQty: null,
+      cancelRequestedAtMs: null,
     };
   }
 

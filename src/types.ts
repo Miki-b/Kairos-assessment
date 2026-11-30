@@ -72,12 +72,13 @@ export interface OrderOutcomeEvent {
   receivedAtMs: Ms;
 }
 
-export type OperatorActionKind = "PAUSE" | "STOP" | "RESUME";
+export type OperatorActionKind = "START" | "PAUSE" | "STOP" | "RESUME";
 
 export interface OperatorActionEvent {
   kind: "OPERATOR";
   id: string;
   action: OperatorActionKind;
+  actor?: string; // who acted (default "operator"); traced on every transition
   atMs: Ms;
 }
 
@@ -209,6 +210,7 @@ export interface Order {
   terminalAtMs: Ms | null; // when it became TERMINAL (exit retry timer starts here)
   entryBook: BookSnapshot | null; // buys: fresh pre-submission book (becomes the position's stop reference)
   reportedFilledQty: number | null; // filledQty from the TERMINAL outcome; fills may still be in transit
+  cancelRequestedAtMs: Ms | null; // when a CANCEL was sent (EXIT_ONLY/STOPPING); never sent twice
 }
 
 /** Latched exit state; once triggered it stays triggered through rebounds and restarts. */
@@ -304,6 +306,7 @@ export type ReasonCode =
   | "EXTERNAL_FLOW_APPLIED"
   | "VALUATION_APPLIED"
   | "MODE_CHANGED"
+  | "MODE_TRANSITION_REJECTED"
   | "MODE_UNCHANGED"
   | "LOSS_HALT"
   | "RESUMED";

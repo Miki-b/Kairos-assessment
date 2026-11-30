@@ -6,8 +6,8 @@ credentials, real or demo trading. "LIVE" is just a simulated mode name.
 
 > Status: work in progress. Implemented: event intake, entry signal, sizing, atomic admission, the
 > daily quota, exposure caps, fills and order outcomes (including UNKNOWN), write-ahead JSON
-> persistence, RESUME, and fixed latched exits. Not yet: PAUSE/STOP and the loss halt (step 7),
-> replay and panel.
+> persistence, fixed latched exits, modes with START/PAUSE/STOP/RESUME, and the loss halt. Not yet:
+> UTC day rollover, the replay runner and the panel.
 
 ## Commands
 
@@ -65,6 +65,25 @@ out/            replay exports (gitignored)
   are: 1% of D, free cash, remaining daily spend, total and per-game exposure, 20 slots, and the
   YES ask quantity at ≤80¢. The trace reports the limit that set the quantity.
 - New state starts in mode `OFF`; tests and replays set the mode explicitly.
+- Modes, where the brief is silent (the safer choice was taken each time):
+  - **Exits in every mode.** The exit stop is evaluated and may latch in every mode. A latch is
+    state, not a write, and it means a position past its stop is sold as soon as selling is
+    allowed again.
+  - **STOP from OFF or DEMO is rejected.** STOPPING sends cancels, a write those modes must not gain.
+  - **START while halted goes to EXIT_ONLY, not LIVE.** RESUME while halted leaves EXIT_ONLY as it is.
+  - **EXIT_ONLY cancels open buys once.** The brief's "cancels/reconciles pending buys" is
+    implemented as one CANCEL per open buy when EXIT_ONLY is entered; the reservation is held until
+    TERMINAL.
+  - **DEMO has no ledger of its own.** It only guarantees no production writes; a separate demo
+    ledger is not implemented.
+- Loss halt:
+  - **A missing valuation L counts as 0**, which is the most conservative value. The last supplied L
+    is used until the next `VALUATION` event; it is not re-marked when fills change the position
+    (see Known limitations).
+  - **Only the brief's mode change.** The brief says "LIVE becomes EXIT-ONLY; OFF/DEMO/STOPPING do
+    not gain write permissions", so the halt changes only LIVE.
+  - **Nothing clears the halt within a UTC day.** The brief only lists what cannot clear it
+    (restart, price recovery, deposit), so no operator action clears it either.
 - **Admission boundary:** `engine.submit(event)` is the safe entry point. It runs events one at a
   time through an in-process serial queue (`src/serial-queue.ts`). Inside one event, the guards,
   sizing, reservation and order record are all synchronous (`handle()`), and only then are the
@@ -131,6 +150,37 @@ out/            replay exports (gitignored)
   spend, the buy count or D. When the position is flat, the latch clears and a 60 s cooldown starts,
   so re-entry needs a new low and a new crossing.
 
+## Modes
+
+The policy is data in `src/modes.ts` (`MODE_RULES`, `TRANSITIONS`):
+
+| Mode | New entries | Exit stop evaluated / latched | Sells sent | Cancels sent | Fills/outcomes applied |
+| --- | --- | --- | --- | --- | --- |
+| LIVE | yes | yes | yes | yes | yes |
+| EXIT_ONLY | no | yes | yes | yes (pending buys, on entry) | yes |
+| OFF | no | yes (state only) | no | no | yes |
+| DEMO | no | yes (state only) | no | no | yes |
+| STOPPING | no | yes (state only) | no | yes (all open orders, on entry) | yes |
+
+| Action | LIVE | EXIT_ONLY | OFF | DEMO | STOPPING |
+| --- | --- | --- | --- | --- | --- |
+| PAUSE | → EXIT_ONLY | unchanged | unchanged | unchanged | unchanged |
+| START | rejected | rejected | → LIVE (→ EXIT_ONLY if halted) | rejected | rejected |
+| STOP | → STOPPING | → STOPPING | rejected | rejected | unchanged |
+| RESUME | unchanged | → LIVE (stays EXIT_ONLY if halted) | unchanged | unchanged | unchanged |
+
+RESUME always clears `needsResume`. STOPPING becomes OFF automatically (actor `engine`) once no
+order is still open. Every transition is traced with `from`, `to`, `actor` and `cause`. Rejected
+actions are traced as `MODE_TRANSITION_REJECTED` and never throw. CANCEL commands are sent at
+most once per order, and the reservation is kept until a TERMINAL outcome arrives.
+
+**Loss halt.** loss = max(0, E0 + F − C − L), recomputed after every fill, external flow and
+valuation. When loss ≥ 5% of E0 (2,500¢; equality halts), `riskHalted` is set and `LOSS_HALT` is
+traced with every term. Only LIVE changes mode (to EXIT_ONLY, which cancels pending buys).
+OFF/DEMO/STOPPING keep their mode, so they gain no write permission. Positions are not sold because
+of the halt; already-latched exits keep selling where the mode allows it. The halt is saved to disk,
+and RESUME, START, recovery, a deposit or a valuation that bounces back cannot clear it.
+
 ## Concurrency
 
 `engine.submit(event)` is the admission boundary. Two layers protect the 100-buy quota and the
@@ -171,7 +221,7 @@ single dispatch, the `QUOTA_FULL` skip and the ordering, so removing the lock ma
 | T3 Fixed, latched exits | Implemented | `test/t3-exit.test.ts`: equality (474) no exit, 473 and 78 exit, partial sale + 85 rebound stays latched, retry exactly 2 s after TERMINAL priced from the fresh bid, 75 bid → 73, floor at 1, no bids, stale book, no overselling, reference and latch survive save/load |
 | T4 Quota, exposure and concurrent requests | Implemented | Concurrent crossings at 99 (one admitted, the other `QUOTA_FULL`), the quota formula, total/per-game caps at equality and one cent above (with pending reservations and two tickers in one game), and slots are tested. Partial first fill → 100th count, later fills add no count, zero fill releasing the slot, and a protective exit at 100 buys are also tested |
 | T5 Unknown outcomes and restart | Implemented | `test/t5-unknown.test.ts`: UNKNOWN buy → save → rebuild keeps cash/quota/exposure, no resend, no re-entry, no entries until RESUME; partial fill + terminal remainder + replayed fill apply once; UNKNOWN exit blocks duplicate sells; write-ahead crash during send reloads as UNKNOWN |
-| T6 Modes and loss halt | Not started | |
+| T6 Modes and loss halt | Implemented | `test/t6-modes.test.ts`: Pause from all five modes plus repeated EXIT_ONLY pauses; writes traced per mode (OFF/DEMO none, STOPPING only cancels); L = 75 halts at equality, L = 76 does not; a $100 allocation does not hide the loss; the halt blocks buys, keeps latched exits, closes nothing and survives save/load, RESUME, START, deposits and price bounces |
 
 ## Time spent
 
@@ -180,7 +230,11 @@ Tracked automatically through Claude Code hooks in `TIME_LOG.jsonl`; run `npm ru
 
 ## Known limitations
 
-*(to be filled in)*
+- The liquidation value L comes from fixtures (`VALUATION` events) and is not re-marked between them.
+  Production would value positions continuously (see design note B).
+- UTC day rollover is not implemented yet.
+- DEMO has no separate ledger; it only guarantees no production writes.
+- *(more to be filled in)*
 
 ## AI and library disclosure
 

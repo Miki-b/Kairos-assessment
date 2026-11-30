@@ -8,6 +8,7 @@ import { applyTrade, newSignal, startCooldown } from "./signal.js";
 import { RecordingAdapter, type ExchangeAdapter } from "./exchange/adapter.js";
 import type { EngineCtx } from "./context.js";
 import { checkExit } from "./exits.js";
+import { MODE_RULES, checkLossHalt, finishStoppingIfIdle, onOperatorAction } from "./modes.js";
 import { onFill, onOrderOutcome } from "./orders.js";
 import { SerialQueue } from "./serial-queue.js";
 import { pendingEntrySlots, planEntrySize, type SizingPlan } from "./sizing.js";
@@ -84,7 +85,10 @@ export class Engine {
    */
   handle(event: EngineEvent): HandleResult {
     this.out = { commands: [], trace: [] };
-    if (this.accept(event)) this.dispatch(event);
+    if (this.accept(event)) {
+      this.dispatch(event);
+      finishStoppingIfIdle(this.ctx());
+    }
     return this.out;
   }
 
@@ -155,33 +159,27 @@ export class Engine {
         this.state.day.cashCents += event.amountCents;
         this.state.day.externalFlowsCents += event.amountCents;
         this.note("STATE", "EXTERNAL_FLOW_APPLIED", { eventId: event.id, detail: { amountCents: event.amountCents } });
-        return;
+        return checkLossHalt(this.ctx());
       case "VALUATION":
         this.state.day.liquidationValueCents = event.liquidationValueCents;
         this.note("STATE", "VALUATION_APPLIED", {
           eventId: event.id,
           detail: { liquidationValueCents: event.liquidationValueCents },
         });
-        return;
+        return checkLossHalt(this.ctx());
       case "FILL":
       case "ORDER_OUTCOME": {
-        if (event.kind === "FILL") onFill(this.ctx(), event);
-        else onOrderOutcome(this.ctx(), event);
+        if (event.kind === "FILL") {
+          onFill(this.ctx(), event);
+          checkLossHalt(this.ctx());
+        } else onOrderOutcome(this.ctx(), event);
         // After any sell report, the exit may need its next step (retry, or nothing if flat).
         const order = this.state.orders[event.orderId];
         if (order?.side === "SELL") checkExit(this.ctx(), order.ticker);
         return;
       }
       case "OPERATOR":
-        if (event.action === "RESUME") {
-          // Explicit operator resume after recovery. It never clears a risk halt.
-          this.state.needsResume = false;
-          this.note("STATE", "RESUMED", { eventId: event.id });
-          return;
-        }
-        // PAUSE and STOP are implemented in step 7.
-        this.note("IGNORE", "UNHANDLED_EVENT", { eventId: event.id, detail: { kind: event.kind, action: event.action } });
-        return;
+        return onOperatorAction(this.ctx(), event);
     }
   }
 
@@ -219,7 +217,7 @@ export class Engine {
     const ticker = trade.ticker;
     const now = this.clock.now();
 
-    if (state.mode !== "LIVE") return fail("MODE_NOT_LIVE", { mode: state.mode });
+    if (!MODE_RULES[state.mode].newEntries) return fail("MODE_NOT_LIVE", { mode: state.mode });
     if (state.riskHalted) return fail("RISK_HALTED");
     if (state.needsResume) return fail("NEEDS_RESUME");
 
@@ -294,6 +292,7 @@ export class Engine {
       terminalAtMs: null,
       entryBook: structuredClone(ok.book),
       reportedFilledQty: null,
+      cancelRequestedAtMs: null,
     };
     const command: Command = { kind: "BUY_IOC", intentId, orderId, ticker, gameId, qty, limitCents: profile.buyCapCents };
     this.out.commands.push(command);
