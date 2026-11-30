@@ -2,9 +2,9 @@
 // sequence numbers automatically. Each send sets the clock first, then handles the event.
 
 import { TestClock } from "../src/clock.js";
-import { Engine, type HandleResult } from "../src/engine.js";
+import { Engine, type EngineOptions, type HandleResult } from "../src/engine.js";
 import { createInitialState, type InitialStateOptions } from "../src/state.js";
-import type { BookEvent, EngineEvent, EngineState, PriceLevel, TradeEvent } from "../src/types.js";
+import type { BookEvent, BookSnapshot, EngineEvent, EngineState, PriceLevel, TradeEvent } from "../src/types.js";
 
 export const T0 = Date.UTC(2026, 10, 30, 12, 0, 0);
 export const TICKER = "MKT-A";
@@ -28,8 +28,12 @@ export class Harness {
   private seqs: Record<string, number> = {};
   private n = 0;
 
-  constructor(opts: Partial<InitialStateOptions> = {}) {
-    this.engine = new Engine(this.clock, createInitialState({ dayUtc: "2026-11-30", mode: "LIVE", ...opts }));
+  constructor(opts: Partial<InitialStateOptions> = {}, engineOpts: EngineOptions = {}) {
+    this.engine = new Engine(
+      this.clock,
+      createInitialState({ dayUtc: "2026-11-30", mode: "LIVE", ...opts }),
+      engineOpts,
+    );
   }
 
   get state(): EngineState {
@@ -41,10 +45,11 @@ export class Harness {
     return this.engine.handle(event);
   }
 
-  trade(priceCents: number, o: MarketOpts & { gameId?: string } = {}): HandleResult {
+  /** Build a trade event (assigns id and seq) without sending it. */
+  makeTrade(priceCents: number, o: MarketOpts & { gameId?: string } = {}): TradeEvent {
     const at = o.at ?? this.clock.now();
     const ticker = o.ticker ?? TICKER;
-    const event: TradeEvent = {
+    return {
       kind: "TRADE",
       id: o.id ?? `trade-${++this.n}`,
       ticker,
@@ -54,13 +59,17 @@ export class Harness {
       receivedAtMs: at,
       priceCents,
     };
-    return this.send(event, at);
   }
 
-  book(yesBids: PriceLevel[] = GOOD_YES, noBids: PriceLevel[] = GOOD_NO, o: MarketOpts = {}): HandleResult {
+  trade(priceCents: number, o: MarketOpts & { gameId?: string } = {}): HandleResult {
+    return this.send(this.makeTrade(priceCents, o), o.at ?? this.clock.now());
+  }
+
+  /** Build a book event without sending it. */
+  makeBook(yesBids: PriceLevel[] = GOOD_YES, noBids: PriceLevel[] = GOOD_NO, o: MarketOpts = {}): BookEvent {
     const at = o.at ?? this.clock.now();
     const ticker = o.ticker ?? TICKER;
-    const event: BookEvent = {
+    return {
       kind: "BOOK",
       id: o.id ?? `book-${++this.n}`,
       ticker,
@@ -70,7 +79,54 @@ export class Harness {
       yesBids,
       noBids,
     };
-    return this.send(event, at);
+  }
+
+  book(yesBids: PriceLevel[] = GOOD_YES, noBids: PriceLevel[] = GOOD_NO, o: MarketOpts = {}): HandleResult {
+    return this.send(this.makeBook(yesBids, noBids, o), o.at ?? this.clock.now());
+  }
+
+  /** Seed a held position (bypassing fills) for ledger/exposure tests. */
+  seedPosition(ticker: string, gameId: string, qty: number, costCents: number, feesCents: number): void {
+    this.state.positions[ticker] = {
+      ticker,
+      gameId,
+      qty,
+      costCents,
+      feesCents,
+      entryBook: SEED_BOOK,
+      entryQty: qty,
+      entryProceedsCents: 0,
+      exit: { latched: false, latchedAtMs: null, activeSellOrderId: null, lastSellTerminalAtMs: null },
+    };
+  }
+
+  /** Seed an unresolved buy order with its reservation (holding an entry slot). */
+  seedPendingBuy(orderId: string, ticker: string, gameId: string, reservedCents: number): void {
+    this.state.reservations[orderId] = {
+      orderId,
+      ticker,
+      gameId,
+      originalMaxDebitCents: reservedCents,
+      remainingCents: reservedCents,
+      holdsEntrySlot: true,
+    };
+    this.state.orders[orderId] = {
+      orderId,
+      intentId: `seed-${orderId}`,
+      side: "BUY",
+      ticker,
+      gameId,
+      qty: Math.floor(reservedCents / 81),
+      limitCents: 80,
+      status: "ACCEPTED",
+      filledQty: 0,
+      filledNotionalCents: 0,
+      feesCents: 0,
+      fillIds: [],
+      createdAtMs: T0,
+      terminalAtMs: null,
+      entryBook: SEED_BOOK,
+    };
   }
 
   /** Commands emitted over the engine's whole life, from the audit trace. */
@@ -83,5 +139,14 @@ export class Harness {
     return this.seqs[stream];
   }
 }
+
+const SEED_BOOK: BookSnapshot = {
+  eventId: "seed-book",
+  seq: 0,
+  executedAtMs: T0,
+  receivedAtMs: T0,
+  yesBids: GOOD_YES,
+  noBids: GOOD_NO,
+};
 
 export const reasons = (r: HandleResult) => r.trace.map((t) => t.reason);

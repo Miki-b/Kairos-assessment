@@ -5,7 +5,9 @@ import type { Clock } from "./clock.js";
 import { PROFILE, limitsFor, type Profile } from "./config.js";
 import { bestYesAsk, isFresh, qualifyingYesDepth } from "./book.js";
 import { applyTrade, newSignal, startCooldown } from "./signal.js";
-import { planEntrySize, type SizingPlan } from "./sizing.js";
+import { RecordingAdapter, type ExchangeAdapter } from "./exchange/adapter.js";
+import { SerialQueue } from "./serial-queue.js";
+import { pendingEntrySlots, planEntrySize, type SizingPlan } from "./sizing.js";
 import type {
   BookEvent,
   BookSnapshot,
@@ -25,15 +27,47 @@ export interface HandleResult {
 
 type TraceExtra = Omit<TraceEntry, "n" | "atMs" | "kind" | "reason">;
 
+export interface EngineOptions {
+  profile?: Profile;
+  adapter?: ExchangeAdapter; // receives commands from submit(); default records them only
+}
+
 export class Engine {
   private out: HandleResult = { commands: [], trace: [] };
+  private readonly profile: Profile;
+  private readonly adapter: ExchangeAdapter;
+  private readonly queue = new SerialQueue();
 
   constructor(
     private readonly clock: Clock,
     public state: EngineState,
-    private readonly profile: Profile = PROFILE,
-  ) {}
+    opts: EngineOptions = {},
+  ) {
+    this.profile = opts.profile ?? PROFILE;
+    this.adapter = opts.adapter ?? new RecordingAdapter();
+  }
 
+  /**
+   * The safe admission boundary. Events are processed one at a time through a serial queue:
+   * the guards, sizing, reservation and order record all happen synchronously inside handle(),
+   * and only then are the commands sent to the adapter (which may await). The next event does
+   * not start until this one's dispatch has finished.
+   *
+   * If the adapter throws, the order stays SENT and its reservation stays held (never released
+   * on a guess); it must be reconciled through a later ORDER_OUTCOME.
+   */
+  submit(event: EngineEvent): Promise<HandleResult> {
+    return this.queue.run(async () => {
+      const result = this.handle(event);
+      for (const command of result.commands) await this.adapter.send(command);
+      return result;
+    });
+  }
+
+  /**
+   * Synchronous core: mutates state and returns commands without sending them. Safe on its own
+   * only when callers never interleave it with async work; production callers use submit().
+   */
   handle(event: EngineEvent): HandleResult {
     this.out = { commands: [], trace: [] };
     if (this.accept(event)) this.dispatch(event);
@@ -160,6 +194,16 @@ export class Engine {
       (state.positions[ticker]?.qty ?? 0) > 0 ||
       Object.values(state.orders).some((o) => o.ticker === ticker && o.status !== "TERMINAL");
     if (busy) return fail("ACTIVE_INTENT_OR_POSITION");
+
+    // Quota: every buy with a positive fill counts once, and every unresolved buy holds a slot.
+    const pending = pendingEntrySlots(state);
+    if (state.day.filledBuysToday + pending + 1 > profile.maxFilledBuysPerDay) {
+      return fail("QUOTA_FULL", {
+        filledBuysToday: state.day.filledBuysToday,
+        pendingEntrySlots: pending,
+        max: profile.maxFilledBuysPerDay,
+      });
+    }
 
     const book = state.books[ticker];
     if (!book || !isFresh(book.executedAtMs, now, profile.maxBookAgeMs)) {

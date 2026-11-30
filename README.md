@@ -4,8 +4,9 @@ A local, event-driven strategy engine with a scripted mock exchange, determinist
 runner and a small read-only React/Vite status panel. **Simulation only:** no exchange connection,
 credentials, real or demo trading. "LIVE" is just a simulated mode name.
 
-> Status: work in progress. Event intake, the entry signal and sizing are implemented (T1, part of T2).
-> Admission locking/quota, fills/restart, exits and modes are not implemented yet.
+> Status: work in progress. Event intake, the entry signal, sizing, atomic admission, the daily quota
+> and exposure caps are implemented (T1, part of T2 and T4). Fills/restart, exits and modes are not
+> implemented yet.
 
 ## Commands
 
@@ -63,6 +64,18 @@ out/            replay exports (gitignored)
   are: 1% of D, free cash, remaining daily spend, total and per-game exposure, 20 slots, and the
   YES ask quantity at ≤80¢. The trace reports the limit that set the quantity.
 - New state starts in mode `OFF`; tests and replays set the mode explicitly.
+- **Admission boundary:** `engine.submit(event)` is the safe entry point. It runs events one at a
+  time through an in-process serial queue (`src/serial-queue.ts`). Inside one event, the guards,
+  sizing, reservation and order record are all synchronous (`handle()`), and only then are the
+  commands sent to the exchange adapter, which may await. `handle()` remains for synchronous tests.
+  If the adapter throws, the order stays `SENT` and keeps its reservation until an outcome
+  reconciles it.
+- **Quota:** `filledBuysToday + pendingEntrySlots + 1 <= 100`, where a pending slot is a buy
+  reservation that has had neither a positive fill nor a confirmed zero fill yet. The check runs
+  right after the one-per-contract guard, before the book and sizing.
+- **Exposure** = remaining entry cost + entry fees of held positions + the remaining (maximum) debit
+  of unresolved buy reservations. It is measured at cost, never at market value. The per-game cap
+  adds up every ticker with the same `gameId`.
 
 ## T1–T6 checklist
 
@@ -71,7 +84,7 @@ out/            replay exports (gitignored)
 | T1 Signal lifecycle and consumed skips | Implemented | `test/t1-signal.test.ts`: every T1 case on page 4 |
 | T2 Fee-inclusive sizing and selling depth | Partial | Sizing (qty 6 / 486 reserved), entry book, absent/insufficient depth and deposit are tested. Not yet: "sale" and "fee reconciliation" never raise D (they need fills and exits) |
 | T3 Fixed, latched exits | Not started | |
-| T4 Quota, exposure and concurrent requests | Not started | |
+| T4 Quota, exposure and concurrent requests | Partial | Concurrent crossings at 99 (one admitted, the other `QUOTA_FULL`), the quota formula, total/per-game caps at equality and one cent above (with pending reservations and two tickers in one game), and slots are tested. Not yet: partial first fill → 100th count, later fills add no count, zero fill releases the slot (step 5); protective exit at 100 buys (step 6) |
 | T5 Unknown outcomes and restart | Not started | |
 | T6 Modes and loss halt | Not started | |
 

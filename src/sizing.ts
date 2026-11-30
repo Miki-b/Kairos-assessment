@@ -23,6 +23,11 @@ export function exposureCents(state: EngineState, gameId?: GameId): Cents {
   return held + openReservationsCents(state, gameId);
 }
 
+/** Buy orders still holding a daily-quota slot (no positive fill yet, not confirmed zero-fill). */
+export function pendingEntrySlots(state: EngineState): number {
+  return Object.values(state.reservations).filter((r) => r.holdsEntrySlot).length;
+}
+
 /** Contracts using a slot: held positions plus any order not yet TERMINAL. */
 export function activeContractCount(state: EngineState): number {
   const tickers = new Set<string>();
