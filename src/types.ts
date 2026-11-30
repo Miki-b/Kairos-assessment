@@ -186,8 +186,8 @@ export interface Reservation {
 }
 
 export type OrderStatus =
-  | "SENT" // command emitted, nothing heard back yet
-  | "ACCEPTED" // acknowledged by the exchange; not a fill
+  | "SENDING" // recorded (and persisted write-ahead) before send; nothing heard back yet
+  | "ACCEPTED" // acknowledged (or a fill arrived, proving the exchange has it); an ack is not a fill
   | "TERMINAL" // finished; no more fills will come
   | "UNKNOWN"; // status can't be determined; blocks re-entry / duplicate sells until reconciled
 
@@ -226,6 +226,8 @@ export interface Position {
   qty: number; // verified bot-owned contracts (from applied fills only)
   costCents: Cents; // remaining entry cost (price * qty) of held contracts
   feesCents: Cents; // remaining entry fees of held contracts
+  exitFeesCents: Cents; // fees paid on sells so far
+  realizedPnlCents: Cents; // sell proceeds - sell fees - entry cost/fees of the contracts sold
   entryBook: BookSnapshot; // fresh pre-submission book: the fixed stop reference
   entryQty: number; // total filled entry quantity; B_entry is computed for this quantity
   entryProceedsCents: Cents; // B_entry gross proceeds: selling entryQty into entryBook's YES bids
@@ -255,6 +257,7 @@ export type ReasonCode =
   | "FILL_UNKNOWN_ORDER" // no such order
   | "FILL_WRONG_SIDE" // fill side differs from the order side
   | "OVERFILL" // fill would exceed the order quantity
+  | "FILL_EXCEEDS_POSITION" // sell fill larger than the owned quantity
   | "OUTCOME_UNKNOWN_ORDER"
   | "OUTCOME_INVALID" // e.g. TERMINAL without filledQty, or filledQty > order qty
   | "OUTCOME_IGNORED" // e.g. UNKNOWN/ACCEPTED after the order is already TERMINAL
@@ -287,12 +290,16 @@ export type ReasonCode =
   | "ORDER_UNKNOWN"
   | "RESERVATION_RELEASED"
   | "AWAITING_FILLS" // TERMINAL reported more fills than recorded; that part stays reserved
+  | "TERMINAL_FILL_MISMATCH" // TERMINAL reported fewer fills than applied; applied fills are kept
   // exits
-  | "EXIT_LATCHED"
-  | "EXIT_NO_BIDS"
-  | "EXIT_RETRY_WAIT"
-  | "EXIT_SELL_PENDING"
+  | "EXIT_TRIGGERED" // B(q) < B_entry(q): exit latched
+  | "EXIT_BLOCKED_NO_BID" // latched, but the fresh book has no YES bids
+  | "EXIT_BLOCKED_STALE" // latched, but the stored book is stale or missing
+  | "EXIT_BLOCKED_UNKNOWN" // a sell on this contract is UNKNOWN; no further sells until reconciled
+  | "EXIT_RETRY_WAIT" // less than 2 s since the last sell went TERMINAL
+  | "EXIT_SELL_PENDING" // a sell is still in flight
   | "MODE_BLOCKS_SELL"
+  | "POSITION_CLOSED"
   // ledger, modes and risk
   | "EXTERNAL_FLOW_APPLIED"
   | "VALUATION_APPLIED"

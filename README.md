@@ -5,8 +5,9 @@ runner and a small read-only React/Vite status panel. **Simulation only:** no ex
 credentials, real or demo trading. "LIVE" is just a simulated mode name.
 
 > Status: work in progress. Implemented: event intake, entry signal, sizing, atomic admission, the
-> daily quota, exposure caps, buy fills and order outcomes (including UNKNOWN), JSON save/load and
-> RESUME. Not yet: exits and sell fills (step 6), PAUSE/STOP and the loss halt (step 7), replay and panel.
+> daily quota, exposure caps, fills and order outcomes (including UNKNOWN), write-ahead JSON
+> persistence, RESUME, and fixed latched exits. Not yet: PAUSE/STOP and the loss halt (step 7),
+> replay and panel.
 
 ## Commands
 
@@ -90,16 +91,45 @@ out/            replay exports (gitignored)
   entries).
 - **Order outcomes.** `ACCEPTED` is only an acknowledgement and never upgrades `UNKNOWN`.
   `UNKNOWN` keeps the full reservation and slot, and the order is never resent. `TERMINAL` must
-  carry `filledQty`. If it reports more fills than have been received, 81¢ per missing contract
-  stays reserved (`AWAITING_FILLS`) until they arrive. If it reports fewer than were applied, the
-  applied fills win. The unused reservation is released once, and then the reservation is deleted.
+  carry `filledQty`. The unused reservation is released once, and then the reservation is deleted.
+  - **TERMINAL reports more fills than were received:** 81¢ (the worst case) per missing contract
+    stays reserved (`AWAITING_FILLS`) until those fills arrive, and only the rest is released. For a
+    sell, the sell stays active, so nothing is sold again until the reported fills arrive.
+  - **TERMINAL reports fewer fills than were applied:** the applied fills are kept, because they are
+    facts, and `TERMINAL_FILL_MISMATCH` is traced so the operator sees the disagreement.
   A whole-order zero fill also frees the slot and starts the 60 s cooldown. Outcomes that arrive
   after `TERMINAL` are ignored.
-- **Persistence.** `saveState` writes JSON to a temp file and renames it over the target, so a save
-  is atomic. `loadState` checks `schemaVersion` and the required keys, keeps unresolved orders and
-  reservations as they are, sends nothing, and sets `needsResume`. Only an operator `RESUME`
-  clears it, and `RESUME` never clears a risk halt. Persistence lives outside the engine, which
-  does no I/O. Callers save after `submit()` resolves.
+- **Persistence (write-ahead).** The engine does no file I/O. `submit()` calls an optional
+  `beforeSend(state)` hook after the order record and reservation exist and before any command
+  reaches the adapter. Tests and replay pass a hook that calls `saveState`, so an order can never be
+  sent without being on disk first. If the hook fails, nothing is sent. `saveState` writes to a temp
+  file and renames it over the target, so a save is atomic.
+- **Recovery.** `loadState` checks `schemaVersion` and the required keys, and keeps unresolved orders
+  and reservations as they are. An order still `SENDING` (written ahead but never heard from) may or
+  may not have reached the exchange, so it becomes `UNKNOWN`: its reservation and slot are kept and
+  it is never resent. Loading sets `needsResume`, and only an operator `RESUME` clears it. `RESUME`
+  never clears a risk halt. A fill moves `SENDING` to `ACCEPTED`, because the exchange evidently has
+  the order.
+- **Exits.** The stop is checked on every accepted book or trade for a held contract, and after every
+  sell fill or outcome. B(q) is the gross proceeds of selling the owned q into the current fresh
+  book, and B_entry(q) is the same q sold into the stored entry book. They are compared as totals
+  for the same q, which equals comparing per-contract averages.
+  - **Trigger:** B(q) < B_entry(q) latches the exit. Equality does not. A stale or missing book never
+    triggers, and an empty fresh book counts as 0 and does trigger.
+  - **Selling once latched:** the position is sold until flat. Each sell is one IOC at
+    max(1¢, best YES bid − 2¢) for the owned qty minus anything still in flight, and only one sell is
+    active at a time.
+  - **Blocked or delayed sells:** no bids → `EXIT_BLOCKED_NO_BID`; stale book →
+    `EXIT_BLOCKED_STALE`; UNKNOWN sell → `EXIT_BLOCKED_UNKNOWN` until a TERMINAL reconciles it; less
+    than 2 s after the last sell went TERMINAL → `EXIT_RETRY_WAIT`.
+  - **What does not stop an exit:** the buy quota, slots and `needsResume`.
+  - **Modes:** sells are allowed only in LIVE and EXIT_ONLY, so OFF/DEMO/STOPPING latch but do not
+    sell (more in step 7).
+- **Sell accounting.** Cash goes up by `qty × price − fee`. Entry cost and entry fees are removed at
+  the floored average per contract, and any remainder is removed when the position reaches 0.
+  Realized P&L = proceeds − sell fee − entry cost and fees removed. Sales never change gross buy
+  spend, the buy count or D. When the position is flat, the latch clears and a 60 s cooldown starts,
+  so re-entry needs a new low and a new crossing.
 
 ## Concurrency
 
@@ -137,10 +167,10 @@ single dispatch, the `QUOTA_FULL` skip and the ordering, so removing the lock ma
 | Group | Status | Notes |
 | --- | --- | --- |
 | T1 Signal lifecycle and consumed skips | Implemented | `test/t1-signal.test.ts`: every T1 case on page 4 |
-| T2 Fee-inclusive sizing and selling depth | Partial | Sizing (qty 6 / 486 reserved), entry book, absent/insufficient depth, deposit, and fills/fee reconciliation never raising D are tested. Not yet: a sale never raises D (step 6) |
-| T3 Fixed, latched exits | Not started | |
-| T4 Quota, exposure and concurrent requests | Partial | Concurrent crossings at 99 (one admitted, the other `QUOTA_FULL`), the quota formula, total/per-game caps at equality and one cent above (with pending reservations and two tickers in one game), and slots are tested. Partial first fill → 100th count, later fills add no count, and zero fill releasing the slot are also tested. Not yet: protective exit at 100 buys (step 6) |
-| T5 Unknown outcomes and restart | Partial | `test/t5-unknown.test.ts`: UNKNOWN buy → save → rebuild keeps cash/quota/exposure, no resend, no re-entry, no entries until RESUME; partial fill + terminal remainder + replayed fill apply once. Not yet: UNKNOWN exit blocks duplicate sells (step 6) |
+| T2 Fee-inclusive sizing and selling depth | Implemented | `test/t2-sizing.test.ts`: qty 6 / 486 reserved, entry book reference, absent/insufficient depth skips, deposit, fills/fee reconciliation and a sale never raise D, the 500 allocation or gross spend |
+| T3 Fixed, latched exits | Implemented | `test/t3-exit.test.ts`: equality (474) no exit, 473 and 78 exit, partial sale + 85 rebound stays latched, retry exactly 2 s after TERMINAL priced from the fresh bid, 75 bid → 73, floor at 1, no bids, stale book, no overselling, reference and latch survive save/load |
+| T4 Quota, exposure and concurrent requests | Implemented | Concurrent crossings at 99 (one admitted, the other `QUOTA_FULL`), the quota formula, total/per-game caps at equality and one cent above (with pending reservations and two tickers in one game), and slots are tested. Partial first fill → 100th count, later fills add no count, zero fill releasing the slot, and a protective exit at 100 buys are also tested |
+| T5 Unknown outcomes and restart | Implemented | `test/t5-unknown.test.ts`: UNKNOWN buy → save → rebuild keeps cash/quota/exposure, no resend, no re-entry, no entries until RESUME; partial fill + terminal remainder + replayed fill apply once; UNKNOWN exit blocks duplicate sells; write-ahead crash during send reloads as UNKNOWN |
 | T6 Modes and loss halt | Not started | |
 
 ## Time spent

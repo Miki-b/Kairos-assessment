@@ -138,7 +138,16 @@ describe("T4 quota and concurrent admission", () => {
     expect(ok.commands).toMatchObject([{ kind: "BUY_IOC", orderId: "order-2", ticker: "MKT-C" }]);
   });
 
-  it.todo("at 100 filled buys a protective exit still works (needs exits, step 6)");
+  it("at 100 filled buys a protective exit still triggers and sells", async () => {
+    const h = new Harness();
+    h.state.day.filledBuysToday = 99;
+    await h.openPosition("MKT-A", T0);
+    expect(h.state.day.filledBuysToday).toBe(100);
+    const r = h.book([[78, 10]], undefined, { ticker: "MKT-A", at: T0 + 1_000 });
+    expect(reasons(r)).toEqual(["EXIT_TRIGGERED", "SELL_SENT"]);
+    expect(r.commands).toMatchObject([{ kind: "SELL_IOC", ticker: "MKT-A", qty: 6, limitCents: 76 }]);
+    expect(h.state.day.filledBuysToday).toBe(100);
+  });
 });
 
 describe("T4 exposure caps and slots", () => {

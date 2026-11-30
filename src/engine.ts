@@ -6,7 +6,9 @@ import { PROFILE, limitsFor, type Profile } from "./config.js";
 import { bestYesAsk, isFresh, qualifyingYesDepth } from "./book.js";
 import { applyTrade, newSignal, startCooldown } from "./signal.js";
 import { RecordingAdapter, type ExchangeAdapter } from "./exchange/adapter.js";
-import { onFill, onOrderOutcome, type OrderCtx } from "./orders.js";
+import type { EngineCtx } from "./context.js";
+import { checkExit } from "./exits.js";
+import { onFill, onOrderOutcome } from "./orders.js";
 import { SerialQueue } from "./serial-queue.js";
 import { pendingEntrySlots, planEntrySize, type SizingPlan } from "./sizing.js";
 import type {
@@ -31,6 +33,11 @@ type TraceExtra = Omit<TraceEntry, "n" | "atMs" | "kind" | "reason">;
 export interface EngineOptions {
   profile?: Profile;
   adapter?: ExchangeAdapter; // receives commands from submit(); default records them only
+  /**
+   * Write-ahead hook, called after the order records/reservations exist and BEFORE any command
+   * is sent. Pass one that persists the state, so a crash after send can never lose an order.
+   */
+  beforeSend?: (state: EngineState) => void | Promise<void>;
 }
 
 export class Engine {
@@ -38,6 +45,7 @@ export class Engine {
   private readonly profile: Profile;
   private readonly adapter: ExchangeAdapter;
   private readonly queue = new SerialQueue();
+  private readonly beforeSend: EngineOptions["beforeSend"];
 
   constructor(
     private readonly clock: Clock,
@@ -46,6 +54,7 @@ export class Engine {
   ) {
     this.profile = opts.profile ?? PROFILE;
     this.adapter = opts.adapter ?? new RecordingAdapter();
+    this.beforeSend = opts.beforeSend;
   }
 
   /**
@@ -54,12 +63,16 @@ export class Engine {
    * and only then are the commands sent to the adapter (which may await). The next event does
    * not start until this one's dispatch has finished.
    *
-   * If the adapter throws, the order stays SENT and its reservation stays held (never released
-   * on a guess); it must be reconciled through a later ORDER_OUTCOME.
+   * Write-ahead: when there are commands, beforeSend(state) runs first (e.g. saves to disk), so
+   * the order record and reservation are durable before the exchange can see the order. If
+   * beforeSend throws, nothing is sent. If the adapter throws, the order stays SENDING with its
+   * reservation held (never released on a guess); after a reload it becomes UNKNOWN.
    */
   submit(event: EngineEvent): Promise<HandleResult> {
     return this.queue.run(async () => {
       const result = this.handle(event);
+      if (result.commands.length === 0) return result;
+      await this.beforeSend?.(this.state);
       for (const command of result.commands) await this.adapter.send(command);
       return result;
     });
@@ -125,7 +138,8 @@ export class Engine {
   private dispatch(event: EngineEvent): void {
     switch (event.kind) {
       case "TRADE":
-        return this.onTrade(event);
+        this.onTrade(event);
+        return checkExit(this.ctx(), event.ticker);
       case "BOOK":
         this.state.books[event.ticker] = {
           eventId: event.id,
@@ -135,7 +149,7 @@ export class Engine {
           yesBids: event.yesBids,
           noBids: event.noBids,
         };
-        return;
+        return checkExit(this.ctx(), event.ticker);
       case "EXTERNAL_FLOW":
         // Cash and F move together; D and E0 stay frozen for the day.
         this.state.day.cashCents += event.amountCents;
@@ -150,9 +164,14 @@ export class Engine {
         });
         return;
       case "FILL":
-        return onFill(this.orderCtx(), event);
-      case "ORDER_OUTCOME":
-        return onOrderOutcome(this.orderCtx(), event);
+      case "ORDER_OUTCOME": {
+        if (event.kind === "FILL") onFill(this.ctx(), event);
+        else onOrderOutcome(this.ctx(), event);
+        // After any sell report, the exit may need its next step (retry, or nothing if flat).
+        const order = this.state.orders[event.orderId];
+        if (order?.side === "SELL") checkExit(this.ctx(), order.ticker);
+        return;
+      }
       case "OPERATOR":
         if (event.action === "RESUME") {
           // Explicit operator resume after recovery. It never clears a risk halt.
@@ -266,7 +285,7 @@ export class Engine {
       gameId,
       qty,
       limitCents: profile.buyCapCents,
-      status: "SENT",
+      status: "SENDING",
       filledQty: 0,
       filledNotionalCents: 0,
       feesCents: 0,
@@ -286,8 +305,14 @@ export class Engine {
     });
   }
 
-  private orderCtx(): OrderCtx {
-    return { state: this.state, profile: this.profile, now: this.clock.now(), note: (k, r, e) => this.note(k, r, e) };
+  private ctx(): EngineCtx {
+    return {
+      state: this.state,
+      profile: this.profile,
+      now: this.clock.now(),
+      note: (k, r, e) => this.note(k, r, e),
+      emit: (c) => this.out.commands.push(c),
+    };
   }
 
   // --- trace --------------------------------------------------------------------------------

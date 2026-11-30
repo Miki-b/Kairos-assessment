@@ -11,12 +11,18 @@ export async function saveState(state: EngineState, path: string): Promise<void>
 }
 
 /**
- * Load saved state for recovery. Unresolved orders and reservations are kept exactly as saved;
- * nothing is resent. needsResume is set, so no new entries happen until an explicit RESUME.
+ * Load saved state for recovery. Unresolved orders and reservations are kept as saved and
+ * nothing is resent. An order still SENDING was written ahead but we never heard back, so it may
+ * or may not have reached the exchange: it becomes UNKNOWN (reservation and slot kept, sells
+ * blocked) until a TERMINAL outcome reconciles it. needsResume is set, so no new entries happen
+ * until an explicit RESUME.
  */
 export async function loadState(path: string): Promise<EngineState> {
   const parsed: unknown = JSON.parse(await readFile(path, "utf8"));
   assertState(parsed);
+  for (const order of Object.values(parsed.orders)) {
+    if (order.status === "SENDING") order.status = "UNKNOWN";
+  }
   return { ...parsed, needsResume: true };
 }
 

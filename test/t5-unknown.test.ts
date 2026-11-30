@@ -174,5 +174,98 @@ describe("T5 unknown outcomes and restart", () => {
     await expect(loadState(file)).rejects.toThrow(/schemaVersion/);
   });
 
-  it.todo("an UNKNOWN exit blocks duplicate sells (needs exits, step 6)");
+  it("an UNKNOWN exit blocks duplicate sells; after reconciliation the remainder is sold once", async () => {
+    const h = new Harness();
+    await h.openPosition("MKT-A", T0);
+    h.exchange.script("order-2", [{ type: "UNKNOWN" }]);
+    h.clock.set(T0 + 1_000);
+    const sell = await h.engine.submit(h.makeBook([[78, 10]], undefined, { at: T0 + 1_000 }));
+    expect(sell.commands).toMatchObject([{ kind: "SELL_IOC", orderId: "order-2", qty: 6 }]);
+    expect(await h.deliver()).toEqual([["ORDER_UNKNOWN", "EXIT_BLOCKED_UNKNOWN"]]);
+
+    h.clock.set(T0 + 1_500);
+    const blocked = await h.engine.submit(h.makeBook([[70, 10]], undefined, { at: T0 + 1_500 }));
+    expect(blocked.commands).toEqual([]);
+    expect(reasons(blocked)).toEqual(["EXIT_BLOCKED_UNKNOWN"]);
+
+    // Reconcile: 2 were sold, then TERMINAL. The 4 still owned may be sold after the 2 s wait.
+    h.clock.set(T0 + 2_000);
+    h.exchange.respond("order-2", "SELL", [
+      { type: "FILL", qty: 2, priceCents: 76 },
+      { type: "TERMINAL", filledQty: 2 },
+    ]);
+    expect(await h.deliver()).toEqual([
+      ["FILL_APPLIED", "EXIT_BLOCKED_UNKNOWN"],
+      ["ORDER_TERMINAL", "EXIT_RETRY_WAIT"],
+    ]);
+    expect(h.state.positions["MKT-A"]?.qty).toBe(4);
+
+    h.clock.set(T0 + 4_000);
+    const next = await h.engine.submit(h.makeBook([[78, 10]], undefined, { at: T0 + 4_000 }));
+    expect(next.commands).toMatchObject([{ kind: "SELL_IOC", orderId: "order-3", qty: 4, limitCents: 76 }]);
+    h.clock.set(T0 + 4_100);
+    const again = await h.engine.submit(h.makeBook([[78, 10]], undefined, { at: T0 + 4_100 }));
+    expect(again.commands).toEqual([]);
+    expect(h.exchange.sent.filter((c) => c.kind === "SELL_IOC").map((c) => [c.orderId, c.qty])).toEqual([
+      ["order-2", 6],
+      ["order-3", 4],
+    ]);
+  });
+
+  it("TERMINAL reporting fewer fills than applied keeps the applied fills and flags a mismatch", async () => {
+    const h = new Harness();
+    await h.enter("MKT-A", T0);
+    h.exchange.respond("order-1", "BUY", [
+      { type: "FILL", qty: 3, priceCents: 80 },
+      { type: "TERMINAL", filledQty: 2 },
+    ]);
+    expect(await h.deliver()).toEqual([["FILL_APPLIED"], ["ORDER_TERMINAL", "TERMINAL_FILL_MISMATCH", "RESERVATION_RELEASED"]]);
+    expect(h.state.positions["MKT-A"]?.qty).toBe(3);
+    expect(h.state.day.cashCents).toBe(50_000 - 243);
+  });
+});
+
+describe("write-ahead persistence", () => {
+  it("beforeSend runs after the order and reservation are recorded and before the exchange sees the order", async () => {
+    const seen: string[] = [];
+    const h: Harness = new Harness(
+      {},
+      {
+        beforeSend: (state) => {
+          seen.push(`${state.orders["order-1"]?.status} res=${state.reservations["order-1"]?.remainingCents} sent=${h.exchange.sent.length}`);
+        },
+      },
+    );
+    await h.enter("MKT-A", T0);
+    expect(seen).toEqual(["SENDING res=486 sent=0"]);
+    expect(h.exchange.sent).toHaveLength(1);
+  });
+
+  it("if beforeSend fails, nothing is sent", async () => {
+    const h = new Harness({}, { beforeSend: () => Promise.reject(new Error("disk full")) });
+    await expect(h.enter("MKT-A", T0)).rejects.toThrow("disk full");
+    expect(h.exchange.sent).toEqual([]);
+    expect(h.state.reservations["order-1"]?.remainingCents).toBe(486); // still held, never released on a guess
+  });
+
+  it("crash during send: the reloaded order is UNKNOWN, keeps reservation and slot, is not resent, blocks re-entry", async () => {
+    const file = await tempFile();
+    const crashing = { send: () => Promise.reject(new Error("crash during send")) };
+    const h = new Harness({}, { adapter: crashing, beforeSend: (state) => saveState(state, file) });
+    await expect(h.enter("MKT-A", T0)).rejects.toThrow("crash during send");
+
+    // The process dies here; the old engine is discarded and a new one loads the file.
+    h.restart(await loadState(file));
+    expect(h.state.orders["order-1"]).toMatchObject({ status: "UNKNOWN", qty: 6 });
+    expect(h.state.reservations["order-1"]).toMatchObject({ remainingCents: 486, holdsEntrySlot: true });
+    expect(pendingEntrySlots(h.state)).toBe(1);
+    expect(h.state.needsResume).toBe(true);
+    expect(h.exchange.sent).toEqual([]);
+
+    await h.engine.submit({ kind: "OPERATOR", id: "op-resume", action: "RESUME", atMs: T0 + 1_000 });
+    h.state.signals["MKT-A"] = newSignal(); // even with a fresh arm
+    const retry = await h.enter("MKT-A", T0 + 2_000);
+    expect(reasons(retry)).toEqual(["CROSSING", "ACTIVE_INTENT_OR_POSITION"]);
+    expect(h.exchange.sent).toEqual([]);
+  });
 });

@@ -98,7 +98,30 @@ describe("T2 fee-inclusive sizing and selling depth", () => {
     expect(r.trace[1]).toMatchObject({ detail: { binding: "maxBuyDebit", maxQty_maxBuyDebit: 6 } });
   });
 
-  it.todo("a sale never increases frozen D or the per-buy allocation (needs exits, step 6)");
+  it("a sale does not restore D, the 500 per-buy allocation, gross daily spend or the buy count", async () => {
+    const h = new Harness();
+    await h.openPosition("MKT-A", T0);
+    h.exchange.script("order-2", [
+      { type: "FILL", qty: 6, priceCents: 76 },
+      { type: "TERMINAL", filledQty: 6 },
+    ]);
+    h.clock.set(T0 + 1_000);
+    await h.engine.submit(h.makeBook([[78, 10]], undefined, { at: T0 + 1_000 }));
+    await h.deliver();
+    expect(h.state.positions[TICKER]?.qty).toBe(0);
+    // Cash went back up by the sale (456 - 6), but nothing else did.
+    expect(h.state.day).toMatchObject({
+      openingCashDCents: 50_000,
+      cashCents: 49_514 + 450,
+      grossBuySpendCents: 486,
+      filledBuysToday: 1,
+    });
+
+    const next = await h.enter("MKT-B", T0 + 2_000);
+    expect(next.commands).toMatchObject([{ qty: 6 }]);
+    // Daily spend left is D - 486 (the sale did not give any back): floor(49,514 / 81) = 611.
+    expect(next.trace[1]).toMatchObject({ detail: { binding: "maxBuyDebit", maxQty_maxBuyDebit: 6, maxQty_dailySpend: 611 } });
+  });
   it("fills and fee reconciliation never increase frozen D or the 500 per-buy allocation", async () => {
     const h = new Harness();
     // Filled at 79 with a 3-cent fee instead of the reserved 80 + 6: debit 477, 9 released.

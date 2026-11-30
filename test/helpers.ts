@@ -41,9 +41,23 @@ export class Harness {
   }
 
   /** Simulate a process restart: a new engine and a new exchange connection on the given state. */
-  restart(state: EngineState): void {
+  restart(state: EngineState, engineOpts: EngineOptions = {}): void {
     this.exchange = new MockExchange(this.clock);
-    this.engine = new Engine(this.clock, state, { adapter: this.exchange });
+    this.engine = new Engine(this.clock, state, { adapter: this.exchange, ...engineOpts });
+  }
+
+  /**
+   * Buy 6 on `ticker` with the T2 book and fill it fully at 80 (fee 6): position qty 6,
+   * cost 480, entry fees 6, B_entry(6) = 474, cash 49,514. Returns with the clock at `at` + 1.
+   */
+  async openPosition(ticker = TICKER, at = this.clock.now()): Promise<void> {
+    const orderId = `order-${this.state.nextId}`;
+    this.exchange.script(orderId, [
+      { type: "FILL", qty: 6, priceCents: 80 },
+      { type: "TERMINAL", filledQty: 6 },
+    ]);
+    await this.enter(ticker, at);
+    await this.deliver();
   }
 
   /** Arm with a 79 trade and a good book at `at`, then submit an 80 crossing at at+1. */
@@ -118,6 +132,8 @@ export class Harness {
       qty,
       costCents,
       feesCents,
+      exitFeesCents: 0,
+      realizedPnlCents: 0,
       entryBook: SEED_BOOK,
       entryQty: qty,
       entryProceedsCents: 0,
