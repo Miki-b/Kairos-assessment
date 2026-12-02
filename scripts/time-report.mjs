@@ -59,11 +59,15 @@ for (const e of events) {
   }
 }
 
-// Sessions: split wherever the gap between consecutive events exceeds 20 minutes.
+// Sessions: split wherever the gap between consecutive events exceeds 20 minutes, unless the
+// previous event was a prompt (the assistant was still working on it, so the gap is not idle time).
 const sessions = [];
 let current = { start: events[0].t, end: events[0].t, count: 1 };
+let prev = events[0];
 for (const e of events.slice(1)) {
-  if (e.t - current.end > SESSION_GAP_MS) {
+  const idleGap = e.t - current.end > SESSION_GAP_MS && prev.event !== "prompt";
+  prev = e;
+  if (idleGap) {
     sessions.push(current);
     current = { start: e.t, end: e.t, count: 1 };
   } else {
