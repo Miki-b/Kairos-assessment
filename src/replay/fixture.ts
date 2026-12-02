@@ -7,7 +7,8 @@ import type { ScriptStep } from "../exchange/mock-exchange.js";
 import type { Mode, OperatorActionKind, PriceLevel } from "../types.js";
 
 export interface FixtureConfig {
-  dayUtc?: string; // default: UTC date of the first step
+  localDay?: string; // default: local date of the first step
+  timezone?: string; // IANA zone for day boundaries; default "UTC"
   openingCashDCents?: number; // default 50000
   openingEquityE0Cents?: number; // default 50000
   cashCents?: number; // default D
@@ -69,6 +70,8 @@ const STEP_TYPES = new Set([
   "PAUSE",
   "RESUME",
   "STOP",
+  "DEMO",
+  "CLEAR_RISK_HALT",
   "SCRIPT",
   "RESTART",
 ]);

@@ -27,13 +27,15 @@ export const PROFILE = {
   perGameExposureCapBps: 200, // 2% of E0 per canonical game ID
 
   maxContractSlots: 20, // max distinct contracts with an active intent or position
-  maxFilledBuysPerDay: 100, // distinct buy orders with a positive fill, per UTC day
+  maxFilledBuysPerDay: 100, // distinct buy orders with a positive fill, per local day
 
   armWindowMs: 60_000, // a qualifying low arms the signal for this long
   cooldownMs: 60_000, // after a skip / failed attempt / closed position
   maxTradeAgeMs: 2_000, // trades older than this are stale
   maxBookAgeMs: 2_000, // books older than this are stale
   exitRetryMs: 2_000, // min wait after a terminal partial exit before the next sell
+  maxValuationAgeMs: 2_000, // a supplied valuation L is as fresh as the books behind it
+  exitUrgentMs: 30_000, // a blocked/uncertain exit unresolved this long after EXIT_ALERT is EXIT_URGENT
 
   feeCentsPerContract: 1, // mock fee: 1 cent per filled contract, each side
 

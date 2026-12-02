@@ -15,13 +15,15 @@ export function DayCard({ s }: { s: Snapshot }) {
   const used = d.filledBuys + d.pendingEntrySlots;
   return (
     <section className="card">
-      <h2>Day {d.dayUtc}</h2>
+      <h2>
+        Day {d.localDay} <span className="muted">({d.timezone})</span>
+      </h2>
       <dl className="grid">
         <dt>D (opening cash)</dt>
         <dd>{formatCents(d.D)}</dd>
         <dt>E0 (opening equity)</dt>
         <dd>
-          {formatCents(d.E0)} {!d.baselineVerified && <span className="badge warn">provisional</span>}
+          {formatCents(d.E0)} {!d.baselineVerified && <span className="badge warn">no valid baseline</span>}
         </dd>
         <dt>1% per-buy limit</dt>
         <dd>{formatCents(d.limits.maxBuyDebitCents)}</dd>
@@ -34,7 +36,13 @@ export function DayCard({ s }: { s: Snapshot }) {
         <dt>External flows F</dt>
         <dd>{formatCents(d.externalFlowsCents)}</dd>
         <dt>Liquidation value L</dt>
-        <dd>{formatCents(d.liquidationValueCents)}</dd>
+        <dd>
+          {formatCents(d.liquidationValueCents)} {d.dataHalt && <span className="badge danger">DATA_HALT</span>}
+        </dd>
+        <dt>Position slots</dt>
+        <dd>
+          {d.activeContracts} / {d.maxContractSlots}
+        </dd>
         <dt>Exposure (at cost)</dt>
         <dd>
           {formatCents(d.exposureCents)} / {formatCents(d.limits.totalExposureCapCents)}
@@ -42,9 +50,10 @@ export function DayCard({ s }: { s: Snapshot }) {
       </dl>
       <div className="meter">
         <span>
-          Loss {formatCents(d.lossCents)} of halt threshold {formatCents(d.limits.lossHaltCents)}
+          Loss {d.lossCents === null ? "not verifiable (no baseline / DATA_HALT)" : formatCents(d.lossCents)} of halt threshold{" "}
+          {formatCents(d.limits.lossHaltCents)}
         </span>
-        <Bar value={d.lossCents} max={d.limits.lossHaltCents} danger={s.riskHalted} />
+        <Bar value={d.lossCents ?? 0} max={d.limits.lossHaltCents} danger={s.riskHalted} />
       </div>
       <div className="meter">
         <span>

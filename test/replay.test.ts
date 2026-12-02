@@ -27,11 +27,10 @@ describe("replay: demo-day", () => {
   it("ends with the expected ledger, positions and mode", async () => {
     const { state } = await replay("demo-day");
     expect(state).toMatchObject({ mode: "LIVE", riskHalted: false, needsResume: false });
-    expect(state.closedDays).toEqual([
-      expect.objectContaining({ dayUtc: "2026-11-30", filledBuysToday: 2, grossBuySpendCents: 486, cashCents: 49_818 }),
-    ]);
+    expect(Object.keys(state.pastDays)).toEqual(["2026-11-30"]);
+    expect(state.pastDays["2026-11-30"]).toMatchObject({ filledBuysToday: 2, grossBuySpendCents: 486, cashCents: 49_818 });
     expect(state.day).toMatchObject({
-      dayUtc: "2026-12-01",
+      localDay: "2026-12-01",
       openingCashDCents: 49_818,
       openingEquityE0Cents: 49_976,
       baselineVerified: true,
@@ -73,8 +72,8 @@ describe("replay: demo-day", () => {
       "DUPLICATE_FILL",
       "RESUMED",
       "DAY_ROLLOVER",
-      "NO_DAY_BASELINE",
-      "DAY_BASELINE_SET",
+      "DATA_HALT",
+      "VALUATION_APPLIED",
       "BUY_SENT",
     ];
     expect(inOrder(reasonsOf(state), story), reasonsOf(state).join(" ")).toBe(true);
@@ -84,7 +83,8 @@ describe("replay: demo-day", () => {
 describe("replay: loss-halt", () => {
   it("ends halted in EXIT_ONLY, with the halt surviving deposit, bounce, restart and RESUME", async () => {
     const { state } = await replay("loss-halt");
-    expect(state).toMatchObject({ mode: "EXIT_ONLY", riskHalted: true, needsResume: false });
+    // RESUME is refused while halted, so the post-restart needsResume stays set (exits do not need it).
+    expect(state).toMatchObject({ mode: "EXIT_ONLY", riskHalted: true, riskHaltedDay: "2026-11-30", needsResume: true });
     expect(state.day).toMatchObject({ cashCents: 50_000, externalFlowsCents: 10_000, liquidationValueCents: 9_000 });
     expect(state.reservations).toEqual({});
     expect(state.trace.find((t) => t.reason === "LOSS_HALT")?.detail).toEqual({
@@ -95,6 +95,7 @@ describe("replay: loss-halt", () => {
       L: 7_500,
       thresholdCents: 2_500,
       mode: "LIVE",
+      localDay: "2026-11-30",
     });
     const story = [
       "VALUATION_APPLIED", // L = 76: no halt
@@ -105,8 +106,8 @@ describe("replay: loss-halt", () => {
       "RESERVATION_RELEASED",
       "EXTERNAL_FLOW_APPLIED",
       "RECOVERED",
-      "RESUMED",
-      "MODE_UNCHANGED",
+      "MODE_TRANSITION_REJECTED", // RESUME while halted
+      "RISK_HALT_CLEAR_REJECTED", // same local day
       "MODE_NOT_LIVE", // final crossing blocked
     ];
     expect(inOrder(reasonsOf(state), story), reasonsOf(state).join(" ")).toBe(true);

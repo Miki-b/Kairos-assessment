@@ -3,7 +3,7 @@
 
 import { grossProceeds } from "./book.js";
 import type { EngineCtx } from "./context.js";
-import { utcDay, utcDayStartMs } from "./day.js";
+import { ledgerFor, localDay } from "./day.js";
 import { newSignal, startCooldown } from "./signal.js";
 import type { FillEvent, Order, OrderOutcomeEvent } from "./types.js";
 
@@ -35,17 +35,9 @@ export function onFill(ctx: EngineCtx, fill: FillEvent): void {
     }
   }
 
-  // A fill that executed before the current day began (it arrived after rollover) is booked to
-  // the current day: the old day is closed, and counting it now is the conservative choice.
-  if (fill.executedAtMs < utcDayStartMs(state.day.dayUtc)) {
-    ctx.note("STATE", "FILL_FROM_PREVIOUS_DAY", {
-      ...withTicker,
-      detail: { executedDay: utcDay(fill.executedAtMs), bookedDay: state.day.dayUtc },
-    });
-  }
-
   // Common bookkeeping for an applied fill.
   state.seenFillIds[fill.fillId] = true;
+  state.lastPositionChangeAtMs = ctx.now; // any earlier valuation no longer describes the holdings
   const firstFill = order.filledQty === 0;
   order.filledQty += fill.qty;
   order.filledNotionalCents += fill.qty * fill.priceCents;
@@ -57,24 +49,36 @@ export function onFill(ctx: EngineCtx, fill: FillEvent): void {
   else applySellFill(ctx, order, fill);
 }
 
+/**
+ * Buy fill. Dated ledger (Scenario 1, section 3): the debit goes to the local day of the fill's
+ * EXECUTION time, so a late report for an earlier day corrects that day's ledger. The buy count
+ * goes on the order's earliest actual fill date. Cash is a running balance and moves now.
+ */
 function applyBuyFill(ctx: EngineCtx, order: Order, fill: FillEvent, firstFill: boolean): void {
   const { state } = ctx;
-  const day = state.day;
   const notional = fill.qty * fill.priceCents;
   const debit = notional + fill.feeCents;
+  const execDay = localDay(Math.min(fill.executedAtMs, ctx.now), state.timezone);
+  const dated = ledgerFor(state, execDay);
 
-  // Ledger: cash and gross spend move once, by the verified debit.
-  day.cashCents -= debit;
-  day.grossBuySpendCents += debit;
+  state.day.cashCents -= debit;
+  dated.grossBuySpendCents += debit;
+  if (dated !== state.day) {
+    ctx.note("STATE", "LATE_FILL_DATED", {
+      eventId: fill.fillId,
+      ticker: order.ticker,
+      detail: { orderId: order.orderId, executedDay: execDay, receivedDay: state.day.localDay, debitCents: debit },
+    });
+  }
 
   // The verified debit replaces the same amount of reservation (cash is not debited twice).
-  // The first positive fill turns the held quota slot into a counted buy.
+  // The first applied fill frees the held (possibly provisional) entry slot.
   const res = state.reservations[order.orderId];
   if (res) {
     res.remainingCents = Math.max(0, res.remainingCents - debit);
     if (firstFill) res.holdsEntrySlot = false;
   }
-  if (firstFill) day.filledBuysToday += 1;
+  countBuyOnEarliestFillDay(ctx, order, fill.executedAtMs, execDay);
 
   // Position: a new entry order opens a fresh position (one position per contract).
   const existing = state.positions[order.ticker];
@@ -92,7 +96,7 @@ function applyBuyFill(ctx: EngineCtx, order: Order, fill: FillEvent, firstFill: 
       entryBook,
       entryQty: 0,
       entryProceedsCents: 0,
-      exit: { latched: false, latchedAtMs: null, activeSellOrderId: null, lastSellTerminalAtMs: null },
+      exit: { latched: false, latchedAtMs: null, activeSellOrderId: null, lastSellTerminalAtMs: null, alertedAtMs: null, urgentAtMs: null },
     };
   }
   const pos = state.positions[order.ticker]!;
@@ -114,7 +118,8 @@ function applyBuyFill(ctx: EngineCtx, order: Order, fill: FillEvent, firstFill: 
       feeCents: fill.feeCents,
       debitCents: debit,
       firstFill,
-      filledBuysToday: day.filledBuysToday,
+      executedDay: execDay,
+      filledBuysToday: state.day.filledBuysToday,
       reservationRemainingCents: res ? res.remainingCents : null,
       positionQty: pos.qty,
       entryProceedsCents: pos.entryProceedsCents,
@@ -122,6 +127,24 @@ function applyBuyFill(ctx: EngineCtx, order: Order, fill: FillEvent, firstFill: 
   });
 
   if (order.status === "TERMINAL") reconcileBuy(ctx, order);
+}
+
+/** Count the buy once, on the local day of its earliest actual fill (moving it if an earlier fill arrives late). */
+function countBuyOnEarliestFillDay(ctx: EngineCtx, order: Order, execAtMs: number, execDay: string): void {
+  const { state } = ctx;
+  if (order.firstFillExecAtMs === null || order.countedDay === null) {
+    order.firstFillExecAtMs = execAtMs;
+    order.countedDay = execDay;
+    ledgerFor(state, execDay).filledBuysToday += 1;
+    return;
+  }
+  if (execAtMs >= order.firstFillExecAtMs) return;
+  order.firstFillExecAtMs = execAtMs;
+  if (execDay === order.countedDay) return;
+  ledgerFor(state, order.countedDay).filledBuysToday -= 1;
+  ledgerFor(state, execDay).filledBuysToday += 1;
+  ctx.note("STATE", "BUY_COUNT_REDATED", { ticker: order.ticker, detail: { orderId: order.orderId, from: order.countedDay, to: execDay } });
+  order.countedDay = execDay;
 }
 
 /**

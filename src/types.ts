@@ -72,7 +72,7 @@ export interface OrderOutcomeEvent {
   receivedAtMs: Ms;
 }
 
-export type OperatorActionKind = "START" | "PAUSE" | "STOP" | "RESUME";
+export type OperatorActionKind = "START" | "PAUSE" | "STOP" | "RESUME" | "DEMO" | "CLEAR_RISK_HALT";
 
 export interface OperatorActionEvent {
   kind: "OPERATOR";
@@ -166,16 +166,17 @@ export interface BookSnapshot {
 }
 
 export interface DayLedger {
-  dayUtc: string; // "YYYY-MM-DD" UTC day this ledger belongs to
+  localDay: string; // "YYYY-MM-DD" local day (configured timezone) this ledger belongs to
   openingCashDCents: Cents; // D, frozen at day open; deposits/sales never change it
   openingEquityE0Cents: Cents; // E0, frozen at day open
   cashCents: Cents; // C, actual cash now (reservations are NOT subtracted here)
   externalFlowsCents: Cents; // F, net external allocations today (counted in the loss formula)
-  liquidationValueCents: Cents | null; // L, latest conservative valuation; null = not yet known
+  liquidationValueCents: Cents | null; // L, latest supplied conservative valuation; null = none yet
+  valuationAtMs: Ms | null; // when L was supplied; L is valid only while fresh and no fill changed positions since
   filledBuysToday: number; // buy orders with at least one positive fill today (max 100)
   grossBuySpendCents: Cents; // total buy debits today incl. fees; sales never reduce it
   carriedReservationsCents: Cents; // open buy reservations carried in from the previous day at open
-  baselineVerified: boolean; // E0 is verified; false after a rollover with positions held until a VALUATION
+  baselineVerified: boolean; // valid local-midnight baseline; false = no new entries all day (never set later)
 }
 
 /** Money and a quota slot held for a buy order until it is filled or confirmed finished. */
@@ -213,6 +214,8 @@ export interface Order {
   entryBook: BookSnapshot | null; // buys: fresh pre-submission book (becomes the position's stop reference)
   reportedFilledQty: number | null; // filledQty from the TERMINAL outcome; fills may still be in transit
   cancelRequestedAtMs: Ms | null; // when a CANCEL was sent (EXIT_ONLY/STOPPING); never sent twice
+  firstFillExecAtMs: Ms | null; // earliest execution time among applied fills (dates the buy count)
+  countedDay: string | null; // local day this buy is counted on (its earliest actual fill date)
 }
 
 /** Latched exit state; once triggered it stays triggered through rebounds and restarts. */
@@ -221,6 +224,8 @@ export interface ExitState {
   latchedAtMs: Ms | null;
   activeSellOrderId: OrderId | null; // sell in flight (SENT/ACCEPTED/UNKNOWN); blocks another sell
   lastSellTerminalAtMs: Ms | null; // for the 2-second retry wait after a partial exit
+  alertedAtMs: Ms | null; // first blocked/uncertain attempt of this exit intent (EXIT_ALERT), once
+  urgentAtMs: Ms | null; // still unresolved 30 s after the alert (EXIT_URGENT), once
 }
 
 export interface Position {
@@ -283,7 +288,7 @@ export type ReasonCode =
   | "ASK_ABOVE_CAP"
   | "SIZE_ZERO"
   | "INSUFFICIENT_SELL_DEPTH"
-  | "QUOTA_FULL"
+  | "ENTRY_LIMIT_REACHED"
   // orders and fills
   | "BUY_SENT"
   | "SELL_SENT"
@@ -314,9 +319,15 @@ export type ReasonCode =
   | "RESUMED"
   | "RECOVERED" // engine rebuilt from saved state; unresolved orders listed
   | "DAY_ROLLOVER"
-  | "DAY_BASELINE_SET" // first valuation of a new day fixed E0
-  | "NO_DAY_BASELINE" // entry guard: new day opened with positions held and no valuation yet
-  | "FILL_FROM_PREVIOUS_DAY"; // fill executed before the current day began; booked to the current day
+  | "NO_VALID_BASELINE" // entry guard: no valid local-midnight baseline for today (blocks the whole day)
+  | "DATA_HALT" // entry guard: positions held but no valid valuation (missing/stale/older than a fill)
+  | "LATE_FILL_DATED" // fill executed on an earlier local day: booked to that day's dated ledger
+  | "BUY_COUNT_REDATED" // a later-arriving fill executed earlier moved the buy count to its date
+  | "ARM_RESET" // entry arming cleared (restart, pause, stop, rollover, stale data)
+  | "EXIT_ALERT" // first blocked/uncertain attempt of an exit intent
+  | "EXIT_URGENT" // that exit still unresolved 30 s later
+  | "RISK_HALT_CLEARED" // next-day explicit owner re-enable, all conditions met
+  | "RISK_HALT_CLEAR_REJECTED"; // CLEAR_RISK_HALT refused (same day, or a condition not met)
 
 /** One line of the audit trace: what happened and why. */
 export interface TraceEntry {
@@ -333,7 +344,8 @@ export interface TraceEntry {
 export interface EngineState {
   schemaVersion: 1; // bump if the saved shape changes
   mode: Mode; // current operating mode
-  riskHalted: boolean; // loss halt latched; only a new day / explicit owner action may clear it
+  riskHalted: boolean; // loss halt latched; only CLEAR_RISK_HALT on a later local day may clear it
+  riskHaltedDay: string | null; // local day the current halt was latched
   needsResume: boolean; // set after load/recovery; new entries wait for an explicit RESUME
   day: DayLedger; // today's frozen D/E0, cash, flows, counts and spend
   reservations: Record<OrderId, Reservation>; // money + slots held for unresolved buys
@@ -345,6 +357,8 @@ export interface EngineState {
   seenEventIds: Record<string, true>; // processed event IDs (duplicate/replay protection)
   seenFillIds: Record<string, true>; // applied fill IDs (a fill can never apply twice)
   nextId: number; // counter for deterministic intent/order IDs
+  timezone: string; // IANA timezone for local-day boundaries (frozen in state; default UTC)
+  lastPositionChangeAtMs: Ms | null; // last fill that changed a position (invalidates older valuations)
   trace: TraceEntry[]; // audit trace of commands and skip/block reasons
-  closedDays: DayLedger[]; // previous days' ledgers as they stood at rollover
+  pastDays: Record<string, DayLedger>; // dated ledgers of earlier local days (late fills still correct them)
 }

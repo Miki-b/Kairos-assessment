@@ -12,7 +12,7 @@ export function StatusBar({ s }: { s: Snapshot }) {
         {s.riskHalted && <span className="badge danger">RISK HALTED</span>}
         {s.needsResume && <span className="badge warn">NEEDS RESUME</span>}
         <span className="muted">
-          day {s.day.dayUtc} · last event {formatTime(s.atMs)} UTC · fixture {s.fixture}
+          day {s.day.localDay} · last event {formatTime(s.atMs)} UTC · fixture {s.fixture}
         </span>
         <span className="controls">
           {ACTIONS.map((a) => (

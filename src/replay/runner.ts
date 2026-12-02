@@ -7,7 +7,7 @@ import { Engine } from "../engine.js";
 import { MockExchange } from "../exchange/mock-exchange.js";
 import { loadState, saveState } from "../persistence.js";
 import { createInitialState } from "../state.js";
-import { utcDay } from "../day.js";
+import { localDay } from "../day.js";
 import type { EngineEvent, EngineState } from "../types.js";
 import { type Fixture, type FixtureStep, toMs } from "./fixture.js";
 
@@ -22,7 +22,8 @@ export async function runFixture(fixture: Fixture, statePath: string): Promise<R
   const exchange = new MockExchange(clock); // the "outside world": survives engine restarts
   const cfg = fixture.config ?? {};
   const state = createInitialState({
-    dayUtc: cfg.dayUtc ?? utcDay(firstAt),
+    localDay: cfg.localDay ?? localDay(firstAt, cfg.timezone ?? "UTC"),
+    ...(cfg.timezone !== undefined ? { timezone: cfg.timezone } : {}),
     ...(cfg.openingCashDCents !== undefined ? { openingCashDCents: cfg.openingCashDCents } : {}),
     ...(cfg.openingEquityE0Cents !== undefined ? { openingEquityE0Cents: cfg.openingEquityE0Cents } : {}),
     ...(cfg.cashCents !== undefined ? { cashCents: cfg.cashCents } : {}),
@@ -44,7 +45,7 @@ export async function runFixture(fixture: Fixture, statePath: string): Promise<R
     if (step.type === "RESTART") {
       await saveState(engine.state, statePath);
       engine = makeEngine(await loadState(statePath)); // old engine discarded; nothing resent
-      engine.noteRecovery();
+      engine.recover(); // arming resets, unresolved orders traced
       continue;
     }
     await engine.submit(toEvent(step, i, clock.now(), nextSeq));
@@ -105,6 +106,8 @@ function toEvent(step: Exclude<FixtureStep, { type: "SCRIPT" | "RESTART" }>, i: 
     case "PAUSE":
     case "RESUME":
     case "STOP":
+    case "DEMO":
+    case "CLEAR_RISK_HALT":
       return {
         kind: "OPERATOR",
         id: id(step.type.toLowerCase(), step.id),

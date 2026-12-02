@@ -2,29 +2,32 @@
 
 import { grossProceeds, isFresh } from "./book.js";
 import { PROFILE, limitsFor, type Profile } from "./config.js";
-import { MODE_RULES, dailyLoss } from "./modes.js";
+import { MODE_RULES } from "./modes.js";
+import { dataHalt, lossTerms } from "./valuation.js";
 import { exposureCents, openReservationsCents, pendingEntrySlots, activeContractCount } from "./sizing.js";
 import type { EngineState, Ms, TraceEntry } from "./types.js";
 
 /** Account-wide reasons a new entry would be blocked right now (per-signal guards excluded). */
-export function entryBlockers(state: EngineState, profile: Profile = PROFILE): string[] {
+export function entryBlockers(state: EngineState, now: Ms, profile: Profile = PROFILE): string[] {
   const out: string[] = [];
   if (!MODE_RULES[state.mode].newEntries) out.push("MODE_NOT_LIVE");
   if (state.riskHalted) out.push("RISK_HALTED");
   if (state.needsResume) out.push("NEEDS_RESUME");
-  if (!state.day.baselineVerified) out.push("NO_DAY_BASELINE");
-  if (state.day.filledBuysToday + pendingEntrySlots(state) + 1 > profile.maxFilledBuysPerDay) out.push("QUOTA_FULL");
+  if (!state.day.baselineVerified) out.push("NO_VALID_BASELINE");
+  if (dataHalt(state, now, profile)) out.push("DATA_HALT");
+  if (state.day.filledBuysToday + pendingEntrySlots(state) + 1 > profile.maxFilledBuysPerDay) out.push("ENTRY_LIMIT_REACHED");
   if (activeContractCount(state) >= profile.maxContractSlots) out.push("SLOTS_FULL");
   return out;
 }
 
-export function daySummary(state: EngineState, profile: Profile = PROFILE) {
+export function daySummary(state: EngineState, now: Ms, profile: Profile = PROFILE) {
   const day = state.day;
   const limits = limitsFor(day.openingCashDCents, day.openingEquityE0Cents);
   const reserved = openReservationsCents(state);
-  const { loss } = dailyLoss(day);
+  const terms = lossTerms(state, now, profile);
   return {
-    dayUtc: day.dayUtc,
+    localDay: day.localDay,
+    timezone: state.timezone,
     D: day.openingCashDCents,
     E0: day.openingEquityE0Cents,
     baselineVerified: day.baselineVerified,
@@ -34,13 +37,15 @@ export function daySummary(state: EngineState, profile: Profile = PROFILE) {
     freeCashCents: day.cashCents - reserved,
     externalFlowsCents: day.externalFlowsCents,
     liquidationValueCents: day.liquidationValueCents,
-    lossCents: loss,
+    lossCents: terms ? terms.loss : null, // null: not verifiable (no valid baseline or DATA_HALT)
+    dataHalt: dataHalt(state, now, profile),
     filledBuys: day.filledBuysToday,
     pendingEntrySlots: pendingEntrySlots(state),
     maxFilledBuys: profile.maxFilledBuysPerDay,
     grossBuySpendCents: day.grossBuySpendCents,
     exposureCents: exposureCents(state),
     activeContracts: activeContractCount(state),
+    maxContractSlots: profile.maxContractSlots,
   };
 }
 
@@ -93,7 +98,7 @@ export interface Snapshot {
   needsResume: boolean;
   entryBlockers: string[];
   day: ReturnType<typeof daySummary>;
-  closedDays: EngineState["closedDays"];
+  pastDays: EngineState["pastDays"];
   tickers: ReturnType<typeof tickerSummaries>;
   state: Omit<EngineState, "trace">;
   trace: TraceEntry[];
@@ -108,9 +113,9 @@ export function buildSnapshot(fixture: string, state: EngineState, now: Ms, prof
     mode: state.mode,
     riskHalted: state.riskHalted,
     needsResume: state.needsResume,
-    entryBlockers: entryBlockers(state, profile),
-    day: daySummary(state, profile),
-    closedDays: state.closedDays,
+    entryBlockers: entryBlockers(state, now, profile),
+    day: daySummary(state, now, profile),
+    pastDays: state.pastDays,
     tickers: tickerSummaries(state, now, profile),
     state: rest,
     trace,

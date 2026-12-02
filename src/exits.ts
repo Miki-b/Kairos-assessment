@@ -35,8 +35,12 @@ export function checkExit(ctx: EngineCtx, ticker: Ticker): void {
 function trySell(ctx: EngineCtx, pos: Position): void {
   const { state, profile, now } = ctx;
   const ticker = pos.ticker;
-  const block = (reason: Parameters<EngineCtx["note"]>[1], detail?: Record<string, string | number | null>) =>
+  const block = (reason: Parameters<EngineCtx["note"]>[1], detail?: Record<string, string | number | null>) => {
     ctx.note("BLOCK", reason, detail ? { ticker, detail } : { ticker });
+    if (reason === "EXIT_BLOCKED_NO_BID" || reason === "EXIT_BLOCKED_STALE" || reason === "EXIT_BLOCKED_UNKNOWN") {
+      alertBlockedExit(ctx, pos, reason);
+    }
+  };
 
   if (!MODE_RULES[state.mode].sells) return block("MODE_BLOCKS_SELL", { mode: state.mode });
 
@@ -83,6 +87,8 @@ function trySell(ctx: EngineCtx, pos: Position): void {
     entryBook: null,
     reportedFilledQty: null,
     cancelRequestedAtMs: null,
+    firstFillExecAtMs: null,
+    countedDay: null,
   };
   pos.exit.activeSellOrderId = orderId;
   const command: Command = { kind: "SELL_IOC", intentId, orderId, ticker, qty: sellable, limitCents };
@@ -102,4 +108,25 @@ function inFlightSellQty(ctx: EngineCtx, ticker: Ticker): number {
       if (o.status !== "TERMINAL") return sum + (o.qty - o.filledQty);
       return sum + Math.max(0, (o.reportedFilledQty ?? o.filledQty) - o.filledQty);
     }, 0);
+}
+
+/**
+ * Scenario 1: alert the first blocked/uncertain attempt of an exit intent, and mark it urgent
+ * once it is still unresolved exitUrgentMs later. Deduplicated per intent (one latched exit).
+ * Checked whenever the exit is re-evaluated (event-driven; there is no timer).
+ */
+function alertBlockedExit(ctx: EngineCtx, pos: Position, reason: string): void {
+  const exit = pos.exit;
+  if (exit.alertedAtMs === null) {
+    exit.alertedAtMs = ctx.now;
+    ctx.note("STATE", "EXIT_ALERT", { ticker: pos.ticker, detail: { reason, qty: pos.qty } });
+    return;
+  }
+  if (exit.urgentAtMs === null && ctx.now - exit.alertedAtMs >= ctx.profile.exitUrgentMs) {
+    exit.urgentAtMs = ctx.now;
+    ctx.note("STATE", "EXIT_URGENT", {
+      ticker: pos.ticker,
+      detail: { reason, qty: pos.qty, unresolvedMs: ctx.now - exit.alertedAtMs },
+    });
+  }
 }

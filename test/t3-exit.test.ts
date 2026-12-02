@@ -107,6 +107,7 @@ describe("T3 fixed, latched exits", () => {
     expect(empty.trace).toMatchObject([
       { reason: "EXIT_TRIGGERED", detail: { bCents: 0, bEntryCents: 474 } },
       { reason: "EXIT_BLOCKED_NO_BID" },
+      { reason: "EXIT_ALERT", detail: { reason: "EXIT_BLOCKED_NO_BID", qty: 6 } },
     ]);
     expect(empty.commands).toEqual([]);
     expect(h.book([[77, 10]], undefined, { at: T0 + 1_500 }).commands).toMatchObject([{ qty: 6, limitCents: 75 }]);
@@ -115,7 +116,7 @@ describe("T3 fixed, latched exits", () => {
   it("stale data never triggers, and a latched exit does not sell from a stale book", async () => {
     const h = await opened();
     // A stale low book is ignored at intake: no trigger.
-    expect(reasons(h.book([[50, 10]], undefined, { at: T0 + 3_001, executedAtMs: T0 + 1_000 }))).toEqual(["STALE"]);
+    expect(reasons(h.book([[50, 10]], undefined, { at: T0 + 3_001, executedAtMs: T0 + 1_000 }))).toEqual(["STALE"]); // the only arm was already consumed by the buy: nothing to reset
     expect(h.state.positions[TICKER]?.exit.latched).toBe(false);
 
     // Latch on a fresh empty book, then let it go stale: a later trade cannot sell from it.

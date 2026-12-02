@@ -15,22 +15,29 @@ const modeDetail = (r: Awaited<ReturnType<typeof op>>) =>
 
 describe("T6 Pause and operator actions", () => {
   it("Pause from each of the five modes, and repeated EXIT_ONLY clicks", async () => {
-    const expected: Record<Mode, Mode> = {
+    // LIVE -> EXIT_ONLY; EXIT_ONLY unchanged; OFF/STOPPING/DEMO rejected and left unchanged
+    // (brief: "leaves OFF/STOPPING unchanged"; Scenario 1: "disable or reject it").
+    const expected: Record<Mode, "EXIT_ONLY" | "unchanged" | "rejected"> = {
       LIVE: "EXIT_ONLY",
-      EXIT_ONLY: "EXIT_ONLY",
-      OFF: "OFF",
-      DEMO: "DEMO",
-      STOPPING: "STOPPING",
+      EXIT_ONLY: "unchanged",
+      OFF: "rejected",
+      DEMO: "rejected",
+      STOPPING: "rejected",
     };
-    for (const [from, to] of Object.entries(expected) as [Mode, Mode][]) {
+    for (const [from, outcome] of Object.entries(expected) as [Mode, string][]) {
       const h = new Harness({ mode: from });
       // STOPPING only lasts while an order is open; with none it completes to OFF on the next event.
       if (from === "STOPPING") h.seedPendingBuy("open-1", "MKT-Z", "GAME-Z", 81);
       const r = await op(h, "PAUSE");
-      expect(h.state.mode, `pause from ${from}`).toBe(to);
-      expect(modeDetail(r)).toEqual([{ from, to, actor: "operator", cause: "PAUSE" }]);
-      expect(r.trace[0]!.reason).toBe(from === to ? "MODE_UNCHANGED" : "MODE_CHANGED");
       expect(r.commands).toEqual([]);
+      if (outcome === "rejected") {
+        expect(h.state.mode).toBe(from);
+        expect(r.trace).toMatchObject([{ reason: "MODE_TRANSITION_REJECTED", detail: { action: "PAUSE", from } }]);
+      } else {
+        const to = outcome === "unchanged" ? from : "EXIT_ONLY";
+        expect(h.state.mode).toBe(to);
+        expect(modeDetail(r)).toEqual([{ from, to, actor: "operator", cause: "PAUSE" }]);
+      }
     }
 
     const h = new Harness({ mode: "LIVE" });
@@ -48,7 +55,7 @@ describe("T6 Pause and operator actions", () => {
     await h.enter("MKT-A", T0); // order-1 pending
     const pause = await op(h, "PAUSE");
     expect(pause.commands).toEqual([{ kind: "CANCEL", orderId: "order-1", ticker: "MKT-A" }]);
-    expect(reasons(pause)).toEqual(["MODE_CHANGED", "CANCEL_SENT"]);
+    expect(reasons(pause)).toEqual(["MODE_CHANGED", "CANCEL_SENT"]); // the arm was consumed by the buy: no ARM_RESET
     expect((await op(h, "PAUSE")).commands).toEqual([]); // no second cancel
     expect(h.state.reservations["order-1"]?.remainingCents).toBe(486);
 
@@ -83,7 +90,8 @@ describe("T6 Pause and operator actions", () => {
     await h.openPosition("MKT-A", T0); // order-1 filled
     h.clock.set(T0 + 1_000);
     await h.engine.submit(h.makeBook([[78, 10]], undefined, { ticker: "MKT-A", at: T0 + 1_000 })); // order-2 sell
-    await h.enter("MKT-B", T0 + 1_000); // order-3 buy
+    h.value(468, T0 + 1_000); // MKT-A still held: a fresh valuation avoids DATA_HALT
+    await h.enter("MKT-B", T0 + 1_000, "GAME-2"); // order-3 buy
     const stop = await op(h, "STOP");
     expect(h.state.mode).toBe("STOPPING");
     expect(stop.commands).toEqual([
@@ -124,11 +132,13 @@ describe("T6 simulated write commands per mode", () => {
   async function writesIn(mode: Mode) {
     const h = new Harness();
     await h.openPosition("MKT-A", T0);
+    h.value(474, T0 + 100); // MKT-A held: fresh valuation so entries are not blocked by DATA_HALT
     await h.enter("MKT-B", T0 + 100, "GAME-2"); // order-2 pending buy (separate games: per-game cap)
     const sentBefore = h.exchange.sent.length;
     h.state.mode = mode;
     h.clock.set(T0 + 1_000);
     const exit = await h.engine.submit(h.makeBook([[78, 10]], undefined, { ticker: "MKT-A", at: T0 + 1_000 }));
+    h.value(468, T0 + 1_100);
     const entry = await h.enter("MKT-C", T0 + 1_100, "GAME-3");
     return { h, commands: [...exit.commands, ...entry.commands], newlySent: h.exchange.sent.slice(sentBefore) };
   }
@@ -161,7 +171,8 @@ describe("T6 simulated write commands per mode", () => {
   it("STOPPING: only cancellation of existing orders", async () => {
     const h = new Harness();
     await h.openPosition("MKT-A", T0);
-    await h.enter("MKT-B", T0 + 100); // order-2 pending
+    h.value(474, T0 + 100);
+    await h.enter("MKT-B", T0 + 100, "GAME-2"); // order-2 pending
     const before = h.exchange.sent.length;
     await op(h, "STOP");
     h.clock.set(T0 + 1_000);
@@ -216,6 +227,7 @@ describe("T6 loss halt", () => {
     // loss = 500 + 100 - 500 - 75 = 25.00, still halts.
     const h = new Harness({ cashCents: 40_000 });
     h.state.day.liquidationValueCents = 7_500;
+    h.state.day.valuationAtMs = T0; // a fresh supplied valuation
     const dep = await deposit(h, 10_000);
     expect(h.state.day).toMatchObject({ cashCents: 50_000, externalFlowsCents: 10_000 });
     expect(dep.trace[1]).toMatchObject({ reason: "LOSS_HALT", detail: { loss: 2_500, F: 10_000, C: 50_000, L: 7_500 } });
@@ -243,7 +255,8 @@ describe("T6 loss halt", () => {
     const h = new Harness({ cashCents: 40_972 });
     await valuation(h, 9_000);
     await h.openPosition("MKT-A", T0);
-    await h.openPosition("MKT-B", T0 + 100);
+    h.value(9_000, T0 + 99); // the fill made the earlier valuation stale; a fresh one precedes the next entry
+    await h.openPosition("MKT-B", T0 + 100, "GAME-2");
     expect(h.state.day.cashCents).toBe(40_000);
     const halt = await valuation(h, 7_500);
     expect(halt.trace.map((t) => t.reason)).toContain("LOSS_HALT");
@@ -269,18 +282,21 @@ describe("T6 loss halt", () => {
     await saveState(h.state, file);
     h.restart(await loadState(file));
     expect(h.state).toMatchObject({ riskHalted: true, mode: "EXIT_ONLY" });
+    // Same local day: RESUME fails with a reason; nothing changes.
     const resume = await op(h, "RESUME");
-    expect(modeDetail(resume)).toEqual([{ from: "EXIT_ONLY", to: "EXIT_ONLY", actor: "operator", cause: "RESUME" }]);
+    expect(resume.trace).toMatchObject([{ reason: "MODE_TRANSITION_REJECTED", detail: { action: "RESUME", why: "RISK_HALTED" } }]);
     await deposit(h, 50_000);
     await valuation(h, 20_000);
     expect(h.state).toMatchObject({ riskHalted: true, mode: "EXIT_ONLY" });
     const blocked = await h.enter("MKT-D", T0 + 5_000);
     expect(blocked.commands).toEqual([]);
 
-    // START from OFF while halted goes to EXIT_ONLY, never LIVE.
+    // START while halted fails with a reason.
     const h3 = new Harness({ cashCents: 40_000, mode: "OFF" });
     await valuation(h3, 7_500);
-    expect(modeDetail(await op(h3, "START"))).toEqual([{ from: "OFF", to: "EXIT_ONLY", actor: "operator", cause: "START" }]);
+    const start = await op(h3, "START");
+    expect(start.trace).toMatchObject([{ reason: "MODE_TRANSITION_REJECTED", detail: { action: "START", why: "RISK_HALTED" } }]);
+    expect(h3.state.mode).toBe("OFF");
   });
 
   it("the halt cancels a pending buy when LIVE becomes EXIT_ONLY", async () => {

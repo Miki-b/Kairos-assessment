@@ -30,7 +30,7 @@ export async function main(argv: string[]): Promise<string> {
   const d = snapshot.day;
   return [
     `replay ${fixture.name}: ${fixture.steps.length} steps, ${state.trace.length} trace entries -> ${outDir}`,
-    `mode ${state.mode}${state.riskHalted ? " (RISK HALTED)" : ""}${state.needsResume ? " (needs RESUME)" : ""}, day ${d.dayUtc}`,
+    `mode ${state.mode}${state.riskHalted ? " (RISK HALTED)" : ""}${state.needsResume ? " (needs RESUME)" : ""}, day ${d.localDay}`,
     `cash ${d.cashCents}c, reserved ${d.reservedCents}c, buys ${d.filledBuys}/${d.maxFilledBuys}, loss ${d.lossCents}c`,
   ].join("\n");
 }

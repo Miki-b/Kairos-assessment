@@ -181,7 +181,7 @@ describe("T5 unknown outcomes and restart", () => {
     h.clock.set(T0 + 1_000);
     const sell = await h.engine.submit(h.makeBook([[78, 10]], undefined, { at: T0 + 1_000 }));
     expect(sell.commands).toMatchObject([{ kind: "SELL_IOC", orderId: "order-2", qty: 6 }]);
-    expect(await h.deliver()).toEqual([["ORDER_UNKNOWN", "EXIT_BLOCKED_UNKNOWN"]]);
+    expect(await h.deliver()).toEqual([["ORDER_UNKNOWN", "EXIT_BLOCKED_UNKNOWN", "EXIT_ALERT"]]);
 
     h.clock.set(T0 + 1_500);
     const blocked = await h.engine.submit(h.makeBook([[70, 10]], undefined, { at: T0 + 1_500 }));

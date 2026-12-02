@@ -4,15 +4,16 @@
 import type { Clock } from "./clock.js";
 import { PROFILE, limitsFor, type Profile } from "./config.js";
 import { bestYesAsk, isFresh, qualifyingYesDepth } from "./book.js";
-import { applyTrade, newSignal, startCooldown } from "./signal.js";
+import { applyTrade, newSignal, resetArms, startCooldown } from "./signal.js";
 import { RecordingAdapter, type ExchangeAdapter } from "./exchange/adapter.js";
 import type { EngineCtx } from "./context.js";
-import { maybeRollover, setDayBaseline } from "./day.js";
+import { maybeRollover } from "./day.js";
 import { checkExit } from "./exits.js";
 import { MODE_RULES, checkLossHalt, finishStoppingIfIdle, onOperatorAction } from "./modes.js";
 import { onFill, onOrderOutcome } from "./orders.js";
 import { SerialQueue } from "./serial-queue.js";
 import { pendingEntrySlots, planEntrySize, type SizingPlan } from "./sizing.js";
+import { dataHalt, holdingPositions } from "./valuation.js";
 import type {
   BookEvent,
   BookSnapshot,
@@ -80,8 +81,13 @@ export class Engine {
     });
   }
 
-  /** Trace a recovery after loadState(): what is still unresolved and that RESUME is required. */
-  noteRecovery(): void {
+  /**
+   * Call once after constructing an engine on loadState() output. Entry arming resets (fresh
+   * qualifying events are needed after a restart); cooldowns, consumed attempts, UNKNOWN orders,
+   * positions, exit latches and risk flags are kept. Traces what is still unresolved.
+   */
+  recover(): void {
+    resetArms(this.ctx(), "RESTART");
     const open = Object.values(this.state.orders).filter((o) => o.status !== "TERMINAL");
     this.note("STATE", "RECOVERED", {
       detail: {
@@ -150,6 +156,7 @@ export class Engine {
     const maxAge = event.kind === "TRADE" ? this.profile.maxTradeAgeMs : this.profile.maxBookAgeMs;
     if (now - event.executedAtMs > maxAge) {
       this.note("IGNORE", "STALE", { ...base, detail: { ageMs: now - event.executedAtMs, maxAgeMs: maxAge } });
+      resetArms(this.ctx(), "STALE_DATA", event.ticker); // stale feed data resets that contract's arming
       return false;
     }
     return true;
@@ -177,12 +184,13 @@ export class Engine {
         this.note("STATE", "EXTERNAL_FLOW_APPLIED", { eventId: event.id, detail: { amountCents: event.amountCents } });
         return checkLossHalt(this.ctx());
       case "VALUATION":
+        // A valuation never sets a missed midnight baseline later (Scenario 1: do not invent one).
         this.state.day.liquidationValueCents = event.liquidationValueCents;
+        this.state.day.valuationAtMs = Math.min(event.atMs, this.clock.now());
         this.note("STATE", "VALUATION_APPLIED", {
           eventId: event.id,
           detail: { liquidationValueCents: event.liquidationValueCents },
         });
-        setDayBaseline(this.ctx());
         return checkLossHalt(this.ctx());
       case "FILL":
       case "ORDER_OUTCOME": {
@@ -237,7 +245,10 @@ export class Engine {
     if (!MODE_RULES[state.mode].newEntries) return fail("MODE_NOT_LIVE", { mode: state.mode });
     if (state.riskHalted) return fail("RISK_HALTED");
     if (state.needsResume) return fail("NEEDS_RESUME");
-    if (!state.day.baselineVerified) return fail("NO_DAY_BASELINE", { dayUtc: state.day.dayUtc });
+    if (!state.day.baselineVerified) return fail("NO_VALID_BASELINE", { localDay: state.day.localDay });
+    if (dataHalt(state, now, profile)) {
+      return fail("DATA_HALT", { holding: holdingPositions(state), valuationAtMs: state.day.valuationAtMs });
+    }
 
     const busy =
       (state.positions[ticker]?.qty ?? 0) > 0 ||
@@ -247,7 +258,7 @@ export class Engine {
     // Quota: every buy with a positive fill counts once, and every unresolved buy holds a slot.
     const pending = pendingEntrySlots(state);
     if (state.day.filledBuysToday + pending + 1 > profile.maxFilledBuysPerDay) {
-      return fail("QUOTA_FULL", {
+      return fail("ENTRY_LIMIT_REACHED", {
         filledBuysToday: state.day.filledBuysToday,
         pendingEntrySlots: pending,
         max: profile.maxFilledBuysPerDay,
@@ -310,6 +321,8 @@ export class Engine {
       terminalAtMs: null,
       entryBook: structuredClone(ok.book),
       reportedFilledQty: null,
+      firstFillExecAtMs: null,
+      countedDay: null,
       cancelRequestedAtMs: null,
     };
     const command: Command = { kind: "BUY_IOC", intentId, orderId, ticker, gameId, qty, limitCents: profile.buyCapCents };

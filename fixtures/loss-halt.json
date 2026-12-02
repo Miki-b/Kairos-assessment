@@ -1,7 +1,7 @@
 {
   "name": "loss-halt",
-  "description": "T6 numbers: E0 = $500, F = $0, C = $400. L = $76 is below the threshold; L = $75 makes the loss exactly 5% of E0 and halts. A $100 deposit, a price bounce, a restart and RESUME do not clear the halt; new buys stay blocked.",
-  "config": { "dayUtc": "2026-11-30", "openingCashDCents": 50000, "openingEquityE0Cents": 50000, "cashCents": 40000, "mode": "LIVE" },
+  "description": "T6 numbers: E0 = $500, F = $0, C = $400. L = $76 is below the threshold; L = $75 makes the loss exactly 5% of E0 and halts. A $100 deposit, a price bounce and a restart do not clear the halt; RESUME and a same-day CLEAR_RISK_HALT are refused; new buys stay blocked.",
+  "config": { "localDay": "2026-11-30", "openingCashDCents": 50000, "openingEquityE0Cents": 50000, "cashCents": 40000, "mode": "LIVE" },
   "steps": [
     { "at": "2026-11-30T10:00:00.000Z", "type": "VALUATION", "liquidationValueCents": 7600, "note": "loss = 500 - 400 - 76 = 24.00 < 25.00: no halt" },
     { "at": "2026-11-30T10:00:01.000Z", "type": "TRADE", "ticker": "GAME1-HOME", "gameId": "GAME1", "priceCents": 79 },
@@ -12,9 +12,11 @@
     { "at": "2026-11-30T10:00:10.000Z", "type": "EXTERNAL_FLOW", "amountCents": 10000, "note": "$100 allocation: cash and F both +100, loss unchanged" },
     { "at": "2026-11-30T10:00:11.000Z", "type": "VALUATION", "liquidationValueCents": 9000, "note": "price bounce: the halt stays" },
     { "at": "2026-11-30T10:00:15.000Z", "type": "RESTART" },
-    { "at": "2026-11-30T10:00:20.000Z", "type": "RESUME", "note": "clears needsResume; stays EXIT_ONLY because of the halt" },
+    { "at": "2026-11-30T10:00:20.000Z", "type": "RESUME", "note": "refused: risk halted (same local day)" },
+    { "at": "2026-11-30T10:00:25.000Z", "type": "CLEAR_RISK_HALT", "note": "refused: only possible on a later local day, with all conditions met" },
     { "at": "2026-11-30T10:01:30.000Z", "type": "TRADE", "ticker": "GAME2-HOME", "gameId": "GAME2", "priceCents": 79 },
     { "at": "2026-11-30T10:01:30.500Z", "type": "BOOK", "ticker": "GAME2-HOME", "yesBids": [[79, 10]], "noBids": [[20, 10]] },
-    { "at": "2026-11-30T10:01:31.000Z", "type": "TRADE", "ticker": "GAME2-HOME", "gameId": "GAME2", "priceCents": 80, "note": "crossing blocked: not LIVE while halted" }
+    { "at": "2026-11-30T10:01:31.000Z", "type": "TRADE", "ticker": "GAME2-HOME", "gameId": "GAME2", "priceCents": 80, "note": "crossing blocked: not LIVE while halted" },
+    { "at": "2026-11-30T10:01:32.000Z", "type": "VALUATION", "liquidationValueCents": 9000, "note": "fresh valuation for the final snapshot: loss 10.00, still halted" }
   ]
 }

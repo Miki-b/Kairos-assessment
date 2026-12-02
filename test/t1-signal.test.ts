@@ -107,12 +107,16 @@ describe("T1 signal lifecycle and consumed skips", () => {
     expect(reasons(h2.trade(79, { at: T0, executedAtMs: T0 + 1 }))).toEqual(["FUTURE_TIMESTAMP"]);
     expect(reasons(h2.trade(79, { at: T0 + 2000, executedAtMs: T0 }))).toEqual(["ARMED"]);
     h2.book(undefined, undefined, { at: T0 + 3000 });
-    // Stale crossing: ignored, the arm stays intact.
-    expect(reasons(h2.trade(80, { at: T0 + 5001, executedAtMs: T0 + 3000 }))).toEqual(["STALE"]);
+    // Stale crossing: ignored, and (Scenario 1) stale feed data resets that contract's arming.
+    const stale = h2.trade(80, { at: T0 + 5001, executedAtMs: T0 + 3000 });
+    expect(stale.trace).toMatchObject([{ reason: "STALE" }, { reason: "ARM_RESET", detail: { cause: "STALE_DATA" } }]);
     expect(h2.allCommands()).toEqual([]);
-    // A fresh crossing afterwards still buys (stale data never consumed the arm).
+    // A fresh 80 afterwards is not a crossing (no previous price after the reset)...
     h2.book(undefined, undefined, { at: T0 + 5500 });
-    expect(h2.trade(80, { at: T0 + 6000 }).commands).toHaveLength(1);
+    expect(h2.trade(80, { at: T0 + 6000 }).commands).toEqual([]);
+    // ...a fresh low must arm again before a new crossing buys. No cooldown was started.
+    expect(reasons(h2.trade(79, { at: T0 + 6500 }))).toEqual(["ARMED"]);
+    expect(h2.trade(80, { at: T0 + 7000 }).commands).toHaveLength(1);
   });
 
   it("a stale book at crossing skips with NO_FRESH_BOOK", () => {

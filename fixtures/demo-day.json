@@ -1,7 +1,7 @@
 {
   "name": "demo-day",
-  "description": "One readable day: arm, cross, partial buy, valuation, latched exit with a partial sell and a 2 s retry, flat + cooldown, a skipped signal, Pause, a restart with an UNKNOWN order that is reconciled (not resent), Resume, and a midnight rollover that waits for a baseline valuation.",
-  "config": { "dayUtc": "2026-11-30", "openingCashDCents": 50000, "openingEquityE0Cents": 50000, "mode": "OFF" },
+  "description": "One readable day: arm, cross, partial buy, valuation, latched exit with a partial sell and a 2 s retry, flat + cooldown, a skipped signal, Pause, a restart with an UNKNOWN order that is reconciled (not resent), Resume, and a midnight rollover with a valid baseline where a crossing waits for a fresh valuation (DATA_HALT).",
+  "config": { "localDay": "2026-11-30", "openingCashDCents": 50000, "openingEquityE0Cents": 50000, "mode": "OFF" },
   "steps": [
     { "at": "2026-11-30T14:00:00.000Z", "type": "START", "note": "operator starts the simulated LIVE mode" },
 
@@ -33,14 +33,14 @@
     { "at": "2026-11-30T14:00:50.500Z", "type": "FILL", "orderId": "order-4", "side": "BUY", "qty": 2, "priceCents": 80, "fillId": "g3-fill-1", "note": "the same fill reported again: ignored" },
     { "at": "2026-11-30T14:01:00.000Z", "type": "RESUME", "note": "operator resumes: EXIT_ONLY -> LIVE" },
 
-    { "at": "2026-11-30T23:59:00.000Z", "type": "VALUATION", "liquidationValueCents": 158, "note": "2 contracts of GAME3-HOME held overnight" },
-    { "at": "2026-12-01T00:00:01.000Z", "type": "TRADE", "ticker": "GAME2-HOME", "gameId": "GAME2", "priceCents": 79, "note": "first event of the new UTC day: rollover; positions held, so no baseline yet" },
+    { "at": "2026-11-30T23:59:59.500Z", "type": "VALUATION", "liquidationValueCents": 158, "note": "midnight valuation: 2 contracts of GAME3-HOME held overnight" },
+    { "at": "2026-12-01T00:00:01.000Z", "type": "TRADE", "ticker": "GAME2-HOME", "gameId": "GAME2", "priceCents": 79, "note": "first event of the new day: rollover with a valid baseline (D = C - reservations, E0 = C + L); arming resets, then this low arms" },
     { "at": "2026-12-01T00:00:01.500Z", "type": "BOOK", "ticker": "GAME2-HOME", "yesBids": [[79, 10]], "noBids": [[20, 10]] },
-    { "at": "2026-12-01T00:00:02.000Z", "type": "TRADE", "ticker": "GAME2-HOME", "gameId": "GAME2", "priceCents": 80, "note": "crossing skipped: NO_DAY_BASELINE" },
-    { "at": "2026-12-01T00:00:05.000Z", "type": "VALUATION", "liquidationValueCents": 158, "note": "day-2 baseline: E0 = C - F + L" },
+    { "at": "2026-12-01T00:00:02.000Z", "type": "TRADE", "ticker": "GAME2-HOME", "gameId": "GAME2", "priceCents": 80, "note": "crossing skipped: DATA_HALT (GAME3 held, valuation now 2.5 s old)" },
     { "at": "2026-12-01T00:01:05.000Z", "type": "TRADE", "ticker": "GAME2-HOME", "gameId": "GAME2", "priceCents": 79, "note": "after the cooldown: a new low" },
     { "at": "2026-12-01T00:01:05.500Z", "type": "SCRIPT", "ticker": "GAME2-HOME", "respond": [{ "type": "ACCEPTED" }, { "type": "FILL", "qty": 6, "priceCents": 80 }, { "type": "TERMINAL", "filledQty": 6 }] },
     { "at": "2026-12-01T00:01:05.500Z", "type": "BOOK", "ticker": "GAME2-HOME", "yesBids": [[79, 10]], "noBids": [[20, 10]] },
+    { "at": "2026-12-01T00:01:05.500Z", "type": "VALUATION", "liquidationValueCents": 158, "note": "fresh valuation of the held GAME3 contracts: DATA_HALT clears" },
     { "at": "2026-12-01T00:01:06.000Z", "type": "TRADE", "ticker": "GAME2-HOME", "gameId": "GAME2", "priceCents": 80, "note": "new crossing: day 2's first buy, sized from the new D" },
     { "at": "2026-12-01T00:01:10.000Z", "type": "VALUATION", "liquidationValueCents": 632, "note": "L re-marked for 2 + 6 held contracts at 79" }
   ]

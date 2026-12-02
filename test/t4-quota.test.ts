@@ -49,7 +49,7 @@ describe("T4 quota and concurrent admission", () => {
     expect(b.commands).toEqual([]);
     expect(b.trace).toMatchObject([
       { reason: "CROSSING", ticker: "MKT-B" },
-      { kind: "SKIP", reason: "QUOTA_FULL", detail: { filledBuysToday: 99, pendingEntrySlots: 1, max: 100 } },
+      { kind: "SKIP", reason: "ENTRY_LIMIT_REACHED", detail: { filledBuysToday: 99, pendingEntrySlots: 1, max: 100 } },
     ]);
     expect(adapter.sent).toHaveLength(1);
     expect(Object.keys(h.state.reservations)).toEqual(["order-1"]);
@@ -87,8 +87,8 @@ describe("T4 quota and concurrent admission", () => {
     };
     expect(reasons(cross(99, 0))).toEqual(["CROSSING", "BUY_SENT"]);
     expect(reasons(cross(98, 1))).toEqual(["CROSSING", "BUY_SENT"]);
-    expect(reasons(cross(99, 1))).toEqual(["CROSSING", "QUOTA_FULL"]);
-    expect(reasons(cross(100, 0))).toEqual(["CROSSING", "QUOTA_FULL"]);
+    expect(reasons(cross(99, 1))).toEqual(["CROSSING", "ENTRY_LIMIT_REACHED"]);
+    expect(reasons(cross(100, 0))).toEqual(["CROSSING", "ENTRY_LIMIT_REACHED"]);
   });
 
   it("a partial first fill turns the reserved slot into the 100th count; later fills add no count", async () => {
@@ -110,9 +110,10 @@ describe("T4 quota and concurrent admission", () => {
     expect(h.state.reservations["order-1"]?.remainingCents).toBe(486 - 162 - 80);
     expect(h.state.positions["MKT-A"]).toMatchObject({ qty: 3, costCents: 239, feesCents: 3 });
 
-    const next = await h.enter("MKT-B", T0 + 1_000);
+    h.value(237, T0 + 999); // fresh valuation of the held 3 contracts, so DATA_HALT does not apply
+    const next = await h.enter("MKT-B", T0 + 1_000, "GAME-2");
     expect(next.commands).toEqual([]);
-    expect(next.trace[1]).toMatchObject({ reason: "QUOTA_FULL", detail: { filledBuysToday: 100, pendingEntrySlots: 0 } });
+    expect(next.trace[1]).toMatchObject({ reason: "ENTRY_LIMIT_REACHED", detail: { filledBuysToday: 100, pendingEntrySlots: 0 } });
   });
 
   it("a confirmed whole-order zero fill releases the unused slot and reservation", async () => {
@@ -120,7 +121,7 @@ describe("T4 quota and concurrent admission", () => {
     h.state.day.filledBuysToday = 99;
     await h.enter("MKT-A", T0);
     const blocked = await h.enter("MKT-B", T0 + 1_000);
-    expect(blocked.trace[1]).toMatchObject({ reason: "QUOTA_FULL", detail: { pendingEntrySlots: 1 } });
+    expect(blocked.trace[1]).toMatchObject({ reason: "ENTRY_LIMIT_REACHED", detail: { pendingEntrySlots: 1 } });
 
     h.clock.set(T0 + 2_000);
     h.exchange.respond("order-1", "BUY", [{ type: "TERMINAL", filledQty: 0 }]);
@@ -153,6 +154,8 @@ describe("T4 quota and concurrent admission", () => {
 describe("T4 exposure caps and slots", () => {
   /** Arm and cross on a ticker with the good book; returns the crossing result. */
   function cross(h: Harness, ticker = "MKT-A", gameId = GAME) {
+    // Seeded positions are held, so a fresh valuation is needed or entries stop at DATA_HALT.
+    h.value(Object.values(h.state.positions).reduce((sum, p) => sum + p.costCents, 0), T0);
     h.trade(79, { ticker, gameId, at: T0 });
     h.book(undefined, undefined, { ticker, at: T0 });
     return h.trade(80, { ticker, gameId, at: T0 + 1 });

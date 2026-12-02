@@ -1,16 +1,18 @@
 {
   "fixture": "loss-halt",
-  "atMs": 1796032891000,
-  "at": "2026-11-30T10:01:31.000Z",
+  "atMs": 1796032892000,
+  "at": "2026-11-30T10:01:32.000Z",
   "mode": "EXIT_ONLY",
   "riskHalted": true,
-  "needsResume": false,
+  "needsResume": true,
   "entryBlockers": [
     "MODE_NOT_LIVE",
-    "RISK_HALTED"
+    "RISK_HALTED",
+    "NEEDS_RESUME"
   ],
   "day": {
-    "dayUtc": "2026-11-30",
+    "localDay": "2026-11-30",
+    "timezone": "UTC",
     "D": 50000,
     "E0": 50000,
     "baselineVerified": true,
@@ -26,22 +28,24 @@
     "externalFlowsCents": 10000,
     "liquidationValueCents": 9000,
     "lossCents": 1000,
+    "dataHalt": false,
     "filledBuys": 0,
     "pendingEntrySlots": 0,
     "maxFilledBuys": 100,
     "grossBuySpendCents": 0,
     "exposureCents": 0,
-    "activeContracts": 0
+    "activeContracts": 0,
+    "maxContractSlots": 20
   },
-  "closedDays": [],
+  "pastDays": {},
   "tickers": {
     "GAME1-HOME": {
       "gameId": null,
       "position": null,
       "signal": {
-        "lastTradePriceCents": 80,
-        "armedUntilMs": 1796032861000,
-        "armedByTradeId": "trade-1",
+        "lastTradePriceCents": null,
+        "armedUntilMs": null,
+        "armedByTradeId": null,
         "consumed": true,
         "cooldownUntilMs": 1796032866000
       },
@@ -54,7 +58,7 @@
       "signal": {
         "lastTradePriceCents": 80,
         "armedUntilMs": 1796032950000,
-        "armedByTradeId": "trade-10",
+        "armedByTradeId": "trade-11",
         "consumed": true,
         "cooldownUntilMs": 1796032951000
       },
@@ -66,14 +70,16 @@
     "schemaVersion": 1,
     "mode": "EXIT_ONLY",
     "riskHalted": true,
-    "needsResume": false,
+    "riskHaltedDay": "2026-11-30",
+    "needsResume": true,
     "day": {
-      "dayUtc": "2026-11-30",
+      "localDay": "2026-11-30",
       "openingCashDCents": 50000,
       "openingEquityE0Cents": 50000,
       "cashCents": 50000,
       "externalFlowsCents": 10000,
       "liquidationValueCents": 9000,
+      "valuationAtMs": 1796032892000,
       "filledBuysToday": 0,
       "grossBuySpendCents": 0,
       "carriedReservationsCents": 0,
@@ -115,22 +121,24 @@
           ]
         },
         "reportedFilledQty": 0,
+        "firstFillExecAtMs": null,
+        "countedDay": null,
         "cancelRequestedAtMs": 1796032805000
       }
     },
     "positions": {},
     "signals": {
       "GAME1-HOME": {
-        "lastTradePriceCents": 80,
-        "armedUntilMs": 1796032861000,
-        "armedByTradeId": "trade-1",
+        "lastTradePriceCents": null,
+        "armedUntilMs": null,
+        "armedByTradeId": null,
         "consumed": true,
         "cooldownUntilMs": 1796032866000
       },
       "GAME2-HOME": {
         "lastTradePriceCents": 80,
         "armedUntilMs": 1796032950000,
-        "armedByTradeId": "trade-10",
+        "armedByTradeId": "trade-11",
         "consumed": true,
         "cooldownUntilMs": 1796032951000
       }
@@ -155,7 +163,7 @@
         ]
       },
       "GAME2-HOME": {
-        "eventId": "book-11",
+        "eventId": "book-12",
         "seq": 1,
         "executedAtMs": 1796032890500,
         "receivedAtMs": 1796032890500,
@@ -189,13 +197,17 @@
       "flow-6": true,
       "valuation-7": true,
       "resume-9": true,
-      "trade-10": true,
-      "book-11": true,
-      "trade-12": true
+      "clear_risk_halt-10": true,
+      "trade-11": true,
+      "book-12": true,
+      "trade-13": true,
+      "valuation-14": true
     },
     "seenFillIds": {},
     "nextId": 2,
-    "closedDays": []
+    "timezone": "UTC",
+    "lastPositionChangeAtMs": null,
+    "pastDays": {}
   },
   "trace": [
     {
@@ -285,7 +297,8 @@
         "C": 40000,
         "L": 7500,
         "thresholdCents": 2500,
-        "mode": "LIVE"
+        "mode": "LIVE",
+        "localDay": "2026-11-30"
       }
     },
     {
@@ -379,25 +392,27 @@
     {
       "n": 13,
       "atMs": 1796032820000,
-      "kind": "STATE",
-      "reason": "RESUMED",
+      "kind": "BLOCK",
+      "reason": "MODE_TRANSITION_REJECTED",
       "eventId": "resume-9",
       "detail": {
+        "action": "RESUME",
+        "from": "EXIT_ONLY",
         "actor": "operator",
-        "riskHalted": true
+        "why": "RISK_HALTED"
       }
     },
     {
       "n": 14,
-      "atMs": 1796032820000,
-      "kind": "STATE",
-      "reason": "MODE_UNCHANGED",
-      "eventId": "resume-9",
+      "atMs": 1796032825000,
+      "kind": "BLOCK",
+      "reason": "RISK_HALT_CLEAR_REJECTED",
+      "eventId": "clear_risk_halt-10",
       "detail": {
-        "from": "EXIT_ONLY",
-        "to": "EXIT_ONLY",
         "actor": "operator",
-        "cause": "RESUME"
+        "why": "SAME_LOCAL_DAY",
+        "haltedDay": "2026-11-30",
+        "localDay": "2026-11-30"
       }
     },
     {
@@ -405,7 +420,7 @@
       "atMs": 1796032890000,
       "kind": "SIGNAL",
       "reason": "ARMED",
-      "eventId": "trade-10",
+      "eventId": "trade-11",
       "ticker": "GAME2-HOME",
       "detail": {
         "priceCents": 79,
@@ -417,7 +432,7 @@
       "atMs": 1796032891000,
       "kind": "SIGNAL",
       "reason": "CROSSING",
-      "eventId": "trade-12",
+      "eventId": "trade-13",
       "ticker": "GAME2-HOME",
       "detail": {
         "priceCents": 80,
@@ -429,10 +444,20 @@
       "atMs": 1796032891000,
       "kind": "SKIP",
       "reason": "MODE_NOT_LIVE",
-      "eventId": "trade-12",
+      "eventId": "trade-13",
       "ticker": "GAME2-HOME",
       "detail": {
         "mode": "EXIT_ONLY"
+      }
+    },
+    {
+      "n": 18,
+      "atMs": 1796032892000,
+      "kind": "STATE",
+      "reason": "VALUATION_APPLIED",
+      "eventId": "valuation-14",
+      "detail": {
+        "liquidationValueCents": 9000
       }
     }
   ]

@@ -41,7 +41,10 @@ const REQUIRED_KEYS = [
   "seenFillIds",
   "nextId",
   "trace",
-  "closedDays",
+  "pastDays",
+  "timezone",
+  "lastPositionChangeAtMs",
+  "riskHaltedDay",
 ] as const;
 
 function assertState(value: unknown): asserts value is EngineState {

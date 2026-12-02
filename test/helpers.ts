@@ -35,7 +35,7 @@ export class Harness {
     this.exchange = new MockExchange(this.clock);
     this.engine = new Engine(
       this.clock,
-      createInitialState({ dayUtc: "2026-11-30", mode: "LIVE", ...opts }),
+      createInitialState({ localDay: "2026-11-30", mode: "LIVE", ...opts }),
       { adapter: this.exchange, ...engineOpts },
     );
   }
@@ -44,19 +44,25 @@ export class Harness {
   restart(state: EngineState, engineOpts: EngineOptions = {}): void {
     this.exchange = new MockExchange(this.clock);
     this.engine = new Engine(this.clock, state, { adapter: this.exchange, ...engineOpts });
+    this.engine.recover();
+  }
+
+  /** Send a VALUATION (conservative L) at the current clock time. */
+  value(liquidationValueCents: number, at = this.clock.now()): HandleResult {
+    return this.send({ kind: "VALUATION", id: `val-${++this.n}`, liquidationValueCents, atMs: at }, at);
   }
 
   /**
    * Buy 6 on `ticker` with the T2 book and fill it fully at 80 (fee 6): position qty 6,
    * cost 480, entry fees 6, B_entry(6) = 474, cash 49,514. Returns with the clock at `at` + 1.
    */
-  async openPosition(ticker = TICKER, at = this.clock.now()): Promise<void> {
+  async openPosition(ticker = TICKER, at = this.clock.now(), gameId = GAME): Promise<void> {
     const orderId = `order-${this.state.nextId}`;
     this.exchange.script(orderId, [
       { type: "FILL", qty: 6, priceCents: 80 },
       { type: "TERMINAL", filledQty: 6 },
     ]);
-    await this.enter(ticker, at);
+    await this.enter(ticker, at, gameId);
     await this.deliver();
   }
 
@@ -137,7 +143,7 @@ export class Harness {
       entryBook: SEED_BOOK,
       entryQty: qty,
       entryProceedsCents: 0,
-      exit: { latched: false, latchedAtMs: null, activeSellOrderId: null, lastSellTerminalAtMs: null },
+      exit: { latched: false, latchedAtMs: null, activeSellOrderId: null, lastSellTerminalAtMs: null, alertedAtMs: null, urgentAtMs: null },
     };
   }
 
@@ -169,6 +175,8 @@ export class Harness {
       entryBook: SEED_BOOK,
       reportedFilledQty: null,
       cancelRequestedAtMs: null,
+      firstFillExecAtMs: null,
+      countedDay: null,
     };
   }
 

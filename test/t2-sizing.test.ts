@@ -140,7 +140,9 @@ describe("T2 fee-inclusive sizing and selling depth", () => {
     });
 
     // The next entry is still sized from the frozen D: 1% of 50,000 = 500 -> 6 contracts.
-    const next = await h.enter("MKT-B", T0 + 1_000);
+    // (A fresh valuation is needed while MKT-A is held, or the entry is blocked by DATA_HALT.)
+    h.value(474, T0 + 999);
+    const next = await h.enter("MKT-B", T0 + 1_000, "GAME-2");
     expect(next.commands).toMatchObject([{ qty: 6 }]);
     expect(next.trace[1]).toMatchObject({ detail: { binding: "maxBuyDebit", maxQty_maxBuyDebit: 6, reservedCents: 486 } });
     expect(h.state.day.openingCashDCents).toBe(50_000);

@@ -4,7 +4,8 @@
 // Lifecycle:  (no arm) --low <= 79--> ARMED --crossing within window--> consumed
 //             consumed --skip/failed/closed--> cooldown --60s, then new low--> ARMED again
 
-import type { Ms, SignalState, TradeEvent } from "./types.js";
+import type { EngineCtx } from "./context.js";
+import type { Ms, SignalState, Ticker, TradeEvent } from "./types.js";
 
 export interface SignalParams {
   armPriceCents: number; // <= this arms
@@ -80,4 +81,23 @@ export function applyTrade(sig: SignalState, trade: TradeEvent, p: SignalParams)
 /** After a skip, confirmed unsuccessful attempt or closed position. Requires a new low afterwards. */
 export function startCooldown(sig: SignalState, nowMs: Ms, cooldownMs: Ms): SignalState {
   return { ...sig, consumed: true, cooldownUntilMs: nowMs + cooldownMs };
+}
+
+/**
+ * Reset entry arming (restart, pause, stop, day rollover, stale data). Clears the arm and the
+ * previous trade price, so fresh qualifying events are needed. Never touches cooldowns, consumed
+ * attempts, orders, positions, exits or risk flags.
+ */
+export function resetArms(ctx: EngineCtx, cause: string, onlyTicker?: Ticker): void {
+  const reset: string[] = [];
+  for (const [ticker, sig] of Object.entries(ctx.state.signals)) {
+    if (onlyTicker !== undefined && ticker !== onlyTicker) continue;
+    if (sig.armedUntilMs !== null && !sig.consumed) reset.push(ticker); // live, unused arms only
+    ctx.state.signals[ticker] = { ...sig, armedUntilMs: null, armedByTradeId: null, lastTradePriceCents: null };
+  }
+  if (reset.length === 0) return;
+  ctx.note("SIGNAL", "ARM_RESET", {
+    ...(onlyTicker !== undefined ? { ticker: onlyTicker } : {}),
+    detail: { cause, tickers: reset.join(",") },
+  });
 }
